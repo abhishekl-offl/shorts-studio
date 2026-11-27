@@ -399,8 +399,11 @@ class App {
     // music keeps its length. A sound effect uses its saved cut; without one it keeps the length of the place
     // it goes into when the old sound had been cut short to fit there, else it plays whole.
     const fitted = old && length < old.seconds - 0.05;
-    if (track.role === 'music' || (fitted && !cut)) item.out = Math.min(s.seconds, item.in + length);
-    else item.out = cut ? cut.out : s.seconds;
+    const last = cut ? cut.out : s.seconds; // a saved cut also says where the sound must stop
+    if (track.role === 'music' || (fitted && !cut)) item.out = Math.min(last, item.in + length);
+    else item.out = last;
+    if (cut) item.max_out = cut.out;
+    else delete item.max_out;
     const learnedDb = this.learned?.sounds?.[file]?.level_db;
     if (learnedDb != null) item.gain_db = learnedDb;
     else if (old?.mean_db != null && s.mean_db != null) item.gain_db = M.clamp(round1((item.gain_db ?? 0) + (old.mean_db - s.mean_db)), -40, 12);
@@ -459,6 +462,7 @@ class App {
         const cut = this.cuts[file];
         const start = role === 'music' ? 0 : this.time();
         const item = { id, type: 'audio', sound: file, src: `sfx:${file}`, srcDur: s.seconds, start, in: cut ? cut.in : this.leadOf(s), out: cut ? cut.out : s.seconds, gain_db: this.learned?.sounds?.[file]?.level_db ?? this.learned?.levels?.[role]?.median_db ?? (role === 'music' ? -16 : -6), slot: { when: s.when, moment: '', alts: [], picked_by: 'owner' } };
+        if (cut) item.max_out = cut.out;
         if (role === 'music') {
           item.fit_video = true;
           item.fade_out = 0.8;
@@ -491,6 +495,7 @@ class App {
   // ---- toolbar, keys, messages ----
   bindBar() {
     $('#play').onclick = () => {
+      if (this.preview.auditioning) return this.preview.stopAudition(); // a sound playing alone: stop it, nothing else
       this.endTry();
       this.preview.toggle();
     };

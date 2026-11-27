@@ -57,14 +57,14 @@ export function packVideo(project) {
   }
 }
 
-/** Music marked fit_video always runs to the end of the video (as far as its file allows). */
+/** Music marked fit_video always runs to the end of the video (as far as its file, or its saved cut, allows). */
 export function fitMusic(project) {
   const total = totalDuration(project);
   for (const t of project.tracks) {
     if (t.type !== 'audio') continue;
     for (const it of t.items) {
       if (!it.fit_video) continue;
-      const max = it.srcDur || Infinity;
+      const max = it.max_out || it.srcDur || Infinity;
       it.out = Math.min(max, it.in + Math.max(MIN_LEN, total - it.start));
     }
   }

@@ -300,7 +300,7 @@ export class Inspector {
     return h(
       'div',
       { class: 'snd', title: [s.what, s.place].filter(Boolean).join('\n') },
-      h('button', { class: 'btn small', title: 'Hear it on its own', onclick: () => this.app.preview.audition(`sfx:${s.file}`, cut ? { from: cut.in, to: cut.out } : {}) }, '▶'),
+      h('button', { class: 'btn small', title: 'Hear it on its own. Click again to stop', onclick: () => this.app.preview.audition(`sfx:${s.file}`, cut ? { from: cut.in, to: cut.out } : {}) }, '▶'),
       tryInContext ? h('button', { class: 'btn small', title: 'Hear it in the reel, in place of the current sound', onclick: tryInContext }, 'Try') : null,
       h(
         'div',

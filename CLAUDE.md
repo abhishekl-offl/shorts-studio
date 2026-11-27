@@ -56,7 +56,7 @@ audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fad
 - The video track is packed end to end; `start` is recomputed. Everything else is placed freely by `start`.
 - Footage always plays at normal speed. To give the voice more time, hold a frame (`freeze`).
 - `view: { from: [x, y, w, h], to: [x, y, w, h] }` is the part of the source frame shown, in source pixels, easing from one to the other (a push-in). Absent means fill the frame.
-- `sound` is the file name in the sound library (then `src` is `sfx:<file>`). `fit_video: true` makes music run to the end of the video.
+- `sound` is the file name in the sound library (then `src` is `sfx:<file>`). `fit_video: true` makes music run to the end of the video, never past `max_out` (set it to the saved cut's end when the track has one).
 - A voice item's `caption: { group, words: [{ w, s, e }] }` (seconds into its file) feeds the diary page when `captions.style` is `diary`; a new `group` starts a new line.
 - Text styles are in `web/editor/overlays.js` (`TEXT_STYLES`). Timeline rules are in `web/editor/model.js`, with tests.
 

@@ -19,6 +19,9 @@ const defaults = {
   projectsDir: path.join(ROOT, 'projects'),
   exportsDir: path.join(ROOT, 'exports'),
   localDir: path.join(ROOT, 'local'), // browser profile, caches, logs: never committed
+  // The clip saver extension (extension/) has a fixed id, set by the "key" in its manifest.
+  // The server accepts requests from that one extension and from its own pages, nothing else.
+  extensionId: 'bcpcdibfhaabnemckhidfcjjehkekgbb',
 };
 
 function load() {

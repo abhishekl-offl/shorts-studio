@@ -86,7 +86,13 @@ export class Preview {
 
   // ---- sound ----
   buffer(src) {
-    if (!this.buffers.has(src)) {
+    if (this.buffers.has(src)) {
+      // most recently used last, so the oldest can be dropped first
+      const hit = this.buffers.get(src);
+      this.buffers.delete(src);
+      this.buffers.set(src, hit);
+    } else {
+      this.trimBuffers();
       const p = fetch(fileUrl(src))
         .then((r) => {
           if (!r.ok) throw new Error(`Could not load ${src}`);
@@ -97,6 +103,14 @@ export class Preview {
       this.buffers.set(src, p);
     }
     return this.buffers.get(src);
+  }
+
+  /** Decoded sounds are big (a 90 s track is about 35 MB). Keep the ones the project uses plus the last few tried. */
+  trimBuffers(keepExtra = 12) {
+    const { project } = this.getState();
+    const used = new Set(project ? project.tracks.flatMap((t) => t.items.map((it) => it.src)) : []);
+    const extra = [...this.buffers.keys()].filter((src) => !used.has(src));
+    for (const src of extra.slice(0, Math.max(0, extra.length - keepExtra))) this.buffers.delete(src);
   }
 
   stopLive() {
@@ -158,11 +172,14 @@ export class Preview {
     this.live.push({ src, gain });
   }
 
-  /** Play one sound on its own (not the timeline). */
+  /** Play one sound on its own (not the timeline). Asking for the sound that is already playing stops it. */
   async audition(src, { from = 0, to = null, gainDb = 0 } = {}) {
     if (this.ac.state !== 'running') await this.ac.resume();
     if (this.playing) this.pause();
+    const same = this.auditionSrc === src && (this.auditionNode || this.auditionToken);
     this.stopAudition();
+    if (same) return;
+    this.auditionSrc = src;
     const token = (this.auditionToken = Symbol());
     const buf = await this.buffer(src);
     if (token !== this.auditionToken) return;
@@ -174,13 +191,21 @@ export class Preview {
     gain.connect(this.master);
     node.start(0, from, Math.max(0.02, (to ?? buf.duration) - from));
     this.auditionNode = node;
+    this.auditionToken = null;
     node.onended = () => {
-      if (this.auditionNode === node) this.auditionNode = null;
+      if (this.auditionNode !== node) return;
+      this.auditionNode = null;
+      this.auditionSrc = null;
     };
+  }
+
+  get auditioning() {
+    return !!(this.auditionNode || this.auditionToken);
   }
 
   stopAudition() {
     this.auditionToken = null;
+    this.auditionSrc = null;
     if (this.auditionNode) {
       try {
         this.auditionNode.stop();

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { cfg, ROOT } from './lib/config.js';
 import { createApp } from './lib/http.js';
 
-const app = createApp({ port: cfg.port });
+const app = createApp({ port: cfg.port, extraOrigins: [`chrome-extension://${cfg.extensionId}`] });
 
 for (const mod of ['./collector/api.js', './editor/api.js']) {
   let m;

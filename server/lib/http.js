@@ -90,11 +90,11 @@ function readBody(req, limit) {
   });
 }
 
-export function createApp({ port }) {
+export function createApp({ port, extraOrigins = [] }) {
   const routes = [];
   const statics = [];
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-  const allowedOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+  const allowedOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...extraOrigins]);
 
   const add = (method) => (pattern, handler) => {
     const keys = [];
