@@ -1,0 +1,63 @@
+# Shorts Studio
+
+Two tools for making Shorts, running on this Mac only:
+
+1. **Clip collector.** Browse Instagram (or any site) as usual. When you see a clip you want, press **S**, pick a category, add tags, give a score, press **Enter**. The clip is downloaded and filed.
+2. **Reel editor.** Claude builds the first cut of a reel. You change anything on a timeline, swap sounds, and export. What you change is remembered, so the next first cut is closer to your taste.
+
+## Start
+Double-click **Start Shorts Studio.command**. A Terminal window opens (keep it open) and the home page opens in your browser: http://127.0.0.1:4777/
+
+Close the Terminal window to stop.
+
+## Collect clips
+1. On the home page press **Open clip browser**. A separate Chrome window opens. It has its own logins and never touches your everyday Chrome.
+2. Log in to Instagram in that window yourself, once. A spare account is the safest choice.
+3. Browse. On a clip you like press **S** (or click the "Save clip" tab on the right edge).
+4. In the panel:
+   - **Category**: click one, or press its letter.
+   - **Tags**: type a word and press Enter or comma. Past tags are suggested.
+   - **Score**: click 1 to 10, or press a digit (0 means 10).
+   - A post with several videos shows each one. Tick the ones you want.
+   - Press **Enter** or **Download**.
+5. The clip lands in `clip_library/` next to this folder, with its category, tags, score, the account name and the link.
+
+The **Clip library** page shows everything you saved. Filter by category, tag or score, play a clip, change its details, or move it to the trash folder. It also has a **Paste a link** box for clips you find elsewhere.
+
+The collector only reads what Instagram already sent to the page you are looking at, then downloads that one video file. It never clicks, scrolls or opens anything by itself.
+
+### Categories
+Each clip gets one category: the first that fits, reading from the top. There are 19 (the limit is 20). To rename or change them, edit `data/categories.json` or ask Claude.
+
+Baby & kid, Dog, Cat, Other animal, Cartoon & game, Couple, Family & friends, Sport, Prank & scare, Karma, Crash, Fall, Fail, Close call, Stunt & skill, Win, Destruction, Weird, Other.
+
+## Edit a reel
+Give Claude the clips and say what the video is. Claude builds the first cut and gives you a link. On that page:
+
+- **Play**: Space. Left and right arrows step one frame.
+- **Make something shorter or longer**: drag its left or right edge. This works for clips, held frames, text screens, text, voice lines, music and sound effects.
+- **Move something**: drag it. Drag a clip past another clip to change the order.
+- **Change words**: click the text (or a voice line, for the diary page words) and type on the right.
+- **Loudness**: click a clip, a voice line, music or a sound, then Quieter, Louder or the slider.
+- **Swap a sound**: click it. The list on the right shows what could replace it, best match first. ▶ plays a sound alone. **Try** plays it inside the reel. **Use** swaps it in.
+- **Use only part of a sound**: drag the two edges on the sound's waveform on the right. Tick **Always use this cut for this sound** and that sound is cut the same way every time from then on.
+- **Keep sounds with clips** (on by default): when a clip gets shorter, longer, moves or is deleted, its sounds and words go with it.
+- **Undo**: Cmd Z. Everything saves by itself.
+- **Export**: the button at the top right, or tell Claude. The MP4 goes to `exports/`.
+
+### What it learns
+Every swap, cut, loudness change, move, delete and text change is written to `data/taste/`. Sounds you swap in for a kind of moment move up the list for that kind of moment, sounds you swap out move down, and Claude reads all of it before building the next first cut.
+
+## Where things are
+| Thing | Place |
+|---|---|
+| Saved clips | `../clip_library/` (`clips.json` is the list, `media/` the videos) |
+| Sounds, your scores and tags | `../sfx_library/` (changed only in its own Sound Library page) |
+| Saved cuts and judgments | `data/taste/` |
+| Projects | `projects/` |
+| Exported videos | `exports/` |
+
+## For developers
+Node 22 or later, no dependencies. `node server/index.js` starts it, `node --test` runs the tests. See `CLAUDE.md` for the design and the project file format.
+
+The Raleway font in web/editor/fonts is under the SIL Open Font License.

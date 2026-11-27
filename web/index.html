@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Studio</title>
+<link rel="stylesheet" href="/shared/ui.css">
+<style>
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 16px 60px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  main > section { min-height: 180px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">Shorts <b>Studio</b></a>
+  <nav>
+    <a class="on" href="/">Home</a>
+    <a href="/library/">Clip library</a>
+    <a href="/editor/">Editor</a>
+  </nav>
+</header>
+<main>
+  <section class="card" id="home-collector"><h2>Find clips</h2><p class="muted">Loading.</p></section>
+  <section class="card" id="home-editor"><h2>Edit reels</h2><p class="muted">Loading.</p></section>
+</main>
+<script type="module">
+  // Each half of the app fills its own card. A half that is missing leaves a note instead of breaking the page.
+  for (const [id, mod] of [['home-collector', '/collector/home.js'], ['home-editor', '/editor/home.js']]) {
+    const el = document.getElementById(id);
+    try {
+      const m = await import(mod);
+      await m.mount(el);
+    } catch (err) {
+      console.error(err);
+      el.querySelector('p').textContent = 'This part is not available yet.';
+    }
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "max": 20,
+  "rule": "Each clip gets one category. Read the list from the top and pick the first one that fits.",
+  "score_max": 10,
+  "categories": [
+    { "id": "baby_kid", "name": "Baby & kid", "key": "b", "hint": "A baby, toddler or child is the star." },
+    { "id": "dog", "name": "Dog", "key": "d", "hint": "A dog is the star." },
+    { "id": "cat", "name": "Cat", "key": "c", "hint": "A cat is the star." },
+    { "id": "animal", "name": "Other animal", "key": "a", "hint": "Any animal that is not a dog or a cat." },
+    { "id": "cartoon", "name": "Cartoon & game", "key": "g", "hint": "Animation, anime, video game clips. Not real footage." },
+    { "id": "couple", "name": "Couple", "key": "u", "hint": "Boyfriend and girlfriend, husband and wife." },
+    { "id": "family", "name": "Family & friends", "key": "m", "hint": "Parents, siblings, friends. The relationship is the joke." },
+    { "id": "sport", "name": "Sport", "key": "s", "hint": "A moment from an organised game or match." },
+    { "id": "prank", "name": "Prank & scare", "key": "p", "hint": "Someone set it up." },
+    { "id": "karma", "name": "Karma", "key": "k", "hint": "Bad behaviour gets what it deserves, right away." },
+    { "id": "crash", "name": "Crash", "key": "r", "hint": "A vehicle hits something: car, bike, boat, scooter." },
+    { "id": "fall", "name": "Fall", "key": "f", "hint": "A person slips, trips or drops. No vehicle." },
+    { "id": "fail", "name": "Fail", "key": "l", "hint": "A plan or attempt goes wrong, without a real fall or crash." },
+    { "id": "close_call", "name": "Close call", "key": "n", "hint": "Near miss or lucky escape." },
+    { "id": "stunt", "name": "Stunt & skill", "key": "t", "hint": "Done on purpose and it works: tricks, parkour, talent." },
+    { "id": "win", "name": "Win", "key": "w", "hint": "Things go right by luck or surprise." },
+    { "id": "destruction", "name": "Destruction", "key": "x", "hint": "Things break, collapse, burn or flood: homes, buildings, weather." },
+    { "id": "weird", "name": "Weird", "key": "q", "hint": "No explaining it. What did I just watch?" },
+    { "id": "other", "name": "Other", "key": "o", "hint": "Nothing above fits." }
+  ]
+}

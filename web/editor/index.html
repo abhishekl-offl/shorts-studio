@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor · Shorts Studio</title>
+<link rel="stylesheet" href="/shared/ui.css">
+<link rel="stylesheet" href="/editor/editor.css">
+</head>
+<body class="editor-page">
+<header class="topbar">
+  <a class="brand" href="/">Shorts <b>Studio</b></a>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/library/">Clip library</a>
+    <a class="on" href="/editor/">Editor</a>
+  </nav>
+  <span id="project-name" class="muted"></span>
+  <span class="spacer"></span>
+  <span id="saved" class="muted small"></span>
+  <button class="btn primary" id="export">Export</button>
+</header>
+
+<main id="projects" hidden></main>
+
+<div id="editor" class="ed">
+  <div class="ed-top">
+    <div class="ed-player">
+      <div id="stage-wrap"><div id="stage"><div class="video-layer"></div><canvas class="overlay" width="1080" height="1920"></canvas></div></div>
+    </div>
+    <aside class="ed-side"><div id="inspector"></div><div id="sounds"></div></aside>
+  </div>
+  <div class="ed-bar">
+    <button class="btn" id="to-start" title="Back to the start (Home)">Start</button>
+    <button class="btn primary" id="play" title="Play or pause (Space)">Play</button>
+    <span id="time" class="time">0:00.0 / 0:00.0</span>
+    <span class="sep"></span>
+    <button class="btn" id="undo" title="Undo (Cmd Z)">Undo</button>
+    <button class="btn" id="redo" title="Redo (Shift Cmd Z)">Redo</button>
+    <span class="sep"></span>
+    <button class="btn" id="add-text" title="Put words over the picture at the playhead">Add text</button>
+    <button class="btn" id="add-card" title="Add a full text screen after the current clip">Add text screen</button>
+    <span class="spacer"></span>
+    <button class="btn on" id="linked" title="When a clip gets shorter, longer or moves, its sounds and words move with it">Keep sounds with clips</button>
+    <button class="btn on" id="snap" title="Edges stick to the playhead and to other edges. Hold Alt to turn off while dragging">Snap</button>
+    <span class="sep"></span>
+    <button class="btn small" id="zoom-out" title="Zoom out (-)">−</button>
+    <button class="btn small" id="zoom-fit" title="Show the whole reel">Fit</button>
+    <button class="btn small" id="zoom-in" title="Zoom in (+)">+</button>
+  </div>
+  <div class="ed-timeline" id="timeline"></div>
+</div>
+
+<div id="modal" hidden></div>
+<script type="module" src="/editor/main.js"></script>
+</body>
+</html>

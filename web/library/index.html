@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip library</title>
+<link rel="stylesheet" href="/shared/ui.css">
+<link rel="stylesheet" href="/library/library.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">Shorts <b>Studio</b></a>
+  <nav>
+    <a href="/">Home</a>
+    <a class="on" href="/library/">Clip library</a>
+    <a href="/editor/">Editor</a>
+  </nav>
+  <span class="spacer"></span>
+  <span id="queue" class="muted small"></span>
+</header>
+<main>
+  <form id="paste" class="card row">
+    <label for="link" class="muted">Paste a link</label>
+    <input id="link" class="input" type="url" placeholder="Instagram, TikTok, YouTube Shorts or any video page" autocomplete="off">
+    <button class="btn primary" type="submit">Find clip</button>
+  </form>
+  <p id="paste-msg" class="muted small"></p>
+
+  <div id="filters" class="row wrap">
+    <select id="f-cat" class="input" aria-label="Category"></select>
+    <select id="f-tag" class="input" aria-label="Tag"></select>
+    <select id="f-min" class="input" aria-label="Lowest score"></select>
+    <input id="f-q" class="input" type="search" placeholder="Search account, tags, caption, note" aria-label="Search">
+    <select id="f-sort" class="input" aria-label="Order">
+      <option value="new">Newest first</option>
+      <option value="score">Highest score first</option>
+      <option value="short">Shortest first</option>
+    </select>
+    <span id="count" class="muted small"></span>
+  </div>
+
+  <div id="grid"></div>
+  <p id="empty" class="muted" hidden></p>
+</main>
+<div id="modal" class="modal" hidden></div>
+<script type="module" src="/library/library.js"></script>
+</body>
+</html>

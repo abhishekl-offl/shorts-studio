@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text layer render</title>
+</head>
+<body>
+<!-- Opened by the server in a hidden Chrome during an export (see server/editor/export.js).
+     It draws the text layer for every frame with the same code as the editor preview and posts the pictures back.
+     A run of identical frames is sent once with a count. -->
+<script type="module">
+import { totalDuration } from './model.js';
+import { drawOverlays, loadFonts, overlayKey } from './overlays.js';
+
+const job = new URLSearchParams(location.search).get('job');
+const base = `/api/exports/${job}`;
+
+async function main() {
+  const { project } = await (await fetch(`${base}/project`)).json();
+  await loadFonts();
+  const canvas = new OffscreenCanvas(project.width, project.height);
+  const g = canvas.getContext('2d');
+  const frames = Math.round(totalDuration(project) * project.fps);
+  const send = async (blob, count) => {
+    const r = await fetch(`${base}/frame?count=${count}`, { method: 'POST', body: blob });
+    if (!r.ok) throw new Error(`frame upload failed: ${r.status}`);
+  };
+  let heldKey = null;
+  let held = null;
+  let count = 0;
+  for (let n = 0; n < frames; n++) {
+    const t = n / project.fps;
+    const key = overlayKey(project, t);
+    if (key === heldKey) {
+      count++;
+      continue;
+    }
+    if (held) await send(held, count);
+    drawOverlays(g, project, t, 1);
+    held = await canvas.convertToBlob({ type: 'image/png' });
+    heldKey = key;
+    count = 1;
+  }
+  if (held) await send(held, count);
+  await fetch(`${base}/frames-done`, { method: 'POST' });
+}
+
+main().catch((err) => fetch(`${base}/page-error`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: String(err.stack || err) }) }));
+</script>
+</body>
+</html>

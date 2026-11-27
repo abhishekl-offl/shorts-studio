@@ -1,0 +1,16 @@
+# Never commit: the browser profile (holds site logins), caches, logs
+local/
+
+# Work files and renders
+projects/
+exports/
+
+# Machine-specific overrides
+config.json
+
+node_modules/
+.DS_Store
+*.log
+
+# Local preview settings (machine paths)
+.claude/

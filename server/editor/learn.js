@@ -1,0 +1,121 @@
+// What the owner's edits teach. Every judgment he makes in the editor is appended to data/taste/judgments.jsonl
+// (the full record, never rewritten), and data/taste/learned.json is rebuilt from it: a short summary that the
+// sound ranking and the next first cut both read.
+//
+// Judgment types (see web/editor/main.js for where each is sent):
+//   replace     he swapped one sound for another            {role, from, to, to_tier, to_rank, slot}
+//   remove      he deleted a sound that was placed for him  {role, sound, slot, placed_by}
+//   add         he added a sound himself                    {role, sound, at, slot}
+//   gain        he changed a level                          {role, sound|src, from_db, to_db}
+//   cut         he trimmed a sound                          {role, sound, in, out, remembered}
+//   move        he slid a sound in time                     {role, sound, delta}
+//   text        he rewrote words on screen                  {before, after, style}
+//   clip_trim   he shortened or lengthened a clip           {src, before: [in, out], after: [in, out]}
+//   length      he changed a hold or a text screen          {kind, before, after}
+//   reorder     he changed the clip order                   {from, to}
+//   export      the final cut compared with the first cut   {file, summary}
+//   undo, redo  he took an edit back, or redid it           {ref: the jid of the judgments it covers}
+// Judgments made by one edit share a `jid`. Judgments that end up undone are left out of learned.json.
+import path from 'node:path';
+import { cfg } from '../lib/config.js';
+import { appendJsonl, readJsonl, writeJson, readJson } from '../lib/store.js';
+
+const logFile = () => path.join(cfg.dataDir, 'taste', 'judgments.jsonl');
+const learnedFile = () => path.join(cfg.dataDir, 'taste', 'learned.json');
+const norm = (s) => String(s).trim().toLowerCase();
+const median = (a) => {
+  const s = [...a].sort((x, y) => x - y);
+  return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null;
+};
+
+export function addJudgments(projectId, events) {
+  const ts = new Date().toISOString();
+  for (const e of events) appendJsonl(logFile(), { ts, project: projectId, ...e });
+  return rebuildLearned();
+}
+
+export function loadLearned() {
+  return readJson(learnedFile(), { events: 0, sounds: {}, when: {}, swaps: [], levels: {} });
+}
+
+export function rebuildLearned() {
+  const all = readJsonl(logFile());
+  const undone = new Set();
+  for (const e of all) {
+    if (e.type === 'undo') undone.add(e.ref);
+    else if (e.type === 'redo') undone.delete(e.ref);
+  }
+  const events = all.filter((e) => e.type !== 'undo' && e.type !== 'redo' && !(e.jid && undone.has(e.jid)));
+  const sounds = {}; // file -> counts
+  const when = {}; // tag -> file -> net count (picked +1, replaced or removed -1)
+  const swaps = new Map(); // "from>to" -> n
+  const finalLevels = {}; // role -> [dB] from exports
+  const soundLevels = {}; // file -> [dB] from exports
+  const S = (f) => (sounds[f] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
+  const W = (tags, f, n) => {
+    for (const t of tags || []) {
+      const k = norm(t);
+      (when[k] ||= {})[f] = (when[k][f] || 0) + n;
+    }
+  };
+
+  for (const e of events) {
+    if (e.type === 'replace') {
+      S(e.to).picked++;
+      S(e.from).replaced++;
+      W(e.slot?.when, e.to, 1);
+      W(e.slot?.when, e.from, -1);
+      const k = `${e.from}>${e.to}`;
+      swaps.set(k, (swaps.get(k) || 0) + 1);
+    } else if (e.type === 'remove' && e.sound && e.placed_by === 'claude') {
+      S(e.sound).removed++;
+      W(e.slot?.when, e.sound, -1);
+    } else if (e.type === 'add' && e.sound) {
+      S(e.sound).added++;
+      W(e.slot?.when, e.sound, 1);
+    } else if (e.type === 'export' && e.summary) {
+      for (const k of e.summary.kept || []) S(k).kept++;
+      for (const [role, list] of Object.entries(e.summary.levels || {})) (finalLevels[role] ||= []).push(...list);
+      for (const [file, db] of Object.entries(e.summary.sound_levels || {})) (soundLevels[file] ||= []).push(db);
+    }
+  }
+
+  for (const [file, list] of Object.entries(soundLevels)) S(file).level_db = median(list);
+  const learned = {
+    updated: new Date().toISOString(),
+    events: events.length,
+    sounds,
+    when,
+    swaps: [...swaps].map(([k, n]) => ({ from: k.split('>')[0], to: k.split('>')[1], n })).sort((a, b) => b.n - a.n),
+    levels: Object.fromEntries(Object.entries(finalLevels).map(([role, list]) => [role, { median_db: median(list), n: list.length }])),
+  };
+  writeJson(learnedFile(), learned);
+  return learned;
+}
+
+/** What changed between the first cut and the cut being exported. Stored with the export judgment. */
+export function diffAgainstBaseline(baseline, project) {
+  const audio = (p) => p.tracks.filter((t) => t.type === 'audio').flatMap((t) => t.items.map((it) => ({ ...it, role: t.role })));
+  const before = new Map(audio(baseline).map((it) => [it.id, it]));
+  const after = audio(project);
+  const afterIds = new Set(after.map((it) => it.id));
+  const summary = { kept: [], swapped: [], removed: [], added: [], levels: {}, sound_levels: {}, cuts: [], moved: [] };
+  for (const it of after) {
+    (summary.levels[it.role] ||= []).push(it.gain_db ?? 0);
+    if (it.sound) summary.sound_levels[it.sound] = it.gain_db ?? 0;
+    const b = before.get(it.id);
+    if (!b) {
+      if (it.sound) summary.added.push(it.sound);
+      continue;
+    }
+    if (it.sound && b.sound === it.sound) summary.kept.push(it.sound);
+    else if (it.sound && b.sound) summary.swapped.push({ from: b.sound, to: it.sound });
+    if (it.sound && b.sound === it.sound && (Math.abs(b.in - it.in) > 0.01 || Math.abs(b.out - it.out) > 0.01)) summary.cuts.push({ sound: it.sound, from: [b.in, b.out], to: [it.in, it.out] });
+    if (it.sound && Math.abs(b.start - it.start) > 0.03) summary.moved.push({ sound: it.sound, delta: Math.round((it.start - b.start) * 1000) / 1000 });
+  }
+  for (const [id, b] of before) if (!afterIds.has(id) && b.sound) summary.removed.push(b.sound);
+  const vid = (p) => p.tracks.find((t) => t.type === 'video')?.items || [];
+  const len = (p) => vid(p).reduce((n, it) => n + (it.type === 'clip' ? it.out - it.in : it.dur), 0);
+  summary.length = { first_cut: Math.round(len(baseline) * 100) / 100, final: Math.round(len(project) * 100) / 100 };
+  return summary;
+}
