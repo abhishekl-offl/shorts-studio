@@ -1,4 +1,5 @@
-// The "Find clips" card on the home page: open the clip browser, see what is downloading, jump to the library.
+// The "Find clips" card on the home page: open the clip browser, see whether the clip saver in it is on, walk
+// through adding it the first time, see what is downloading, jump to the library.
 
 function h(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -13,58 +14,133 @@ function h(tag, props = {}, ...kids) {
   return n;
 }
 
-async function get(url, method = 'GET') {
-  const res = await fetch(url, { method });
+async function call(url, method = 'GET', body) {
+  const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `That did not work (${res.status}).`);
   return data;
 }
 
+const ago = (s) => (s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : `${Math.round(s / 3600)} hours ago`);
+
 export async function mount(el) {
-  const status = h('p', { class: 'muted small' });
+  // The clip saver marks Shorts Studio's own pages, so this page knows when it is open inside the clip browser.
+  const saverHere = () => document.documentElement.dataset.clipSaver || null;
+
+  const browserLine = h('p', { class: 'muted small' });
+  const saverLine = h('p', { class: 'small' });
   const downloads = h('p', { class: 'muted small' });
   const count = h('span', { class: 'muted' });
+  const note = h('span', { class: 'muted small' });
+  const folder = h('code', { class: 'small', style: 'overflow-wrap:anywhere' });
+  let showSteps = null; // null: decide from status; true or false: he pressed the button
+
   const openBtn = h('button', {
     class: 'btn primary',
     text: 'Open clip browser',
-    onclick: async () => {
-      openBtn.disabled = true;
-      status.textContent = 'Opening.';
-      try {
-        await get('/api/browser/open', 'POST');
-      } catch (err) {
-        status.textContent = err.message;
-      }
-      openBtn.disabled = false;
-      refresh();
-    },
+    onclick: () => press(openBtn, '/api/browser/open'),
   });
+  const stepsBtn = h('button', { class: 'btn ghost small', onclick: () => ((showSteps = !steps.hidden ? false : true), refresh()) });
+  async function press(btn, url) {
+    btn.disabled = true;
+    note.textContent = '';
+    try {
+      await call(url, 'POST');
+    } catch (err) {
+      note.textContent = err.message;
+    }
+    btn.disabled = false;
+    refresh();
+  }
+
+  const steps = h(
+    'div',
+    { class: 'card', style: 'margin-top:10px;background:var(--panel2)' },
+    h('h3', { text: 'Set up once: add the clip saver' }),
+    h(
+      'ol',
+      { class: 'small', style: 'padding-left:18px;margin:8px 0 0;line-height:1.6' },
+      h('li', { text: 'Press "Open clip browser" above. A separate Chrome window opens. Its second tab is the Chrome page named Extensions. If you do not see that tab, type chrome://extensions in the address bar of that window.' }),
+      h('li', { text: 'On that page, turn on "Developer mode". The switch is at the top right.' }),
+      h(
+        'li',
+        {},
+        'Press "Load unpacked" and choose this folder. Or drag the folder from Finder onto that page.',
+        h('div', { style: 'margin:6px 0' }, folder),
+        h(
+          'div',
+          { class: 'row wrap' },
+          h('button', {
+            class: 'btn small',
+            text: 'Copy folder path',
+            onclick: async () => {
+              try {
+                await navigator.clipboard.writeText(folder.textContent);
+                note.textContent = 'Copied. In the folder window press Cmd Shift G, paste, press Enter.';
+              } catch {
+                note.textContent = 'Could not copy. Select the path and copy it by hand.';
+              }
+            },
+          }),
+          h('button', { class: 'btn small', text: 'Show folder in Finder', onclick: (e) => press(e.currentTarget, '/api/extension/reveal') }),
+          h('button', { class: 'btn small', text: 'Open the Extensions page', onclick: (e) => press(e.currentTarget, '/api/browser/extensions-page') }),
+        ),
+      ),
+      h('li', { text: 'This card then says "Clip saver: on". After that, log in to Instagram in that window yourself.' }),
+    ),
+  );
 
   el.replaceChildren(
     h('h2', { text: 'Find clips' }),
     h('p', { class: 'muted', text: 'Browse Instagram or any site in a separate Chrome window. When you see a clip you want, press S, pick a category and a score, press Enter. It downloads in the background.' }),
     h('div', { class: 'row wrap' }, openBtn, h('a', { class: 'btn', href: '/library/', text: 'Open clip library' }), count),
-    status,
+    browserLine,
+    saverLine,
+    h('div', { class: 'row wrap' }, stepsBtn, note),
+    steps,
     downloads,
   );
 
+  let told; // what this page last told the server about its browser (undefined: nothing yet)
   async function refresh() {
     try {
-      const [browser, queue, clips] = await Promise.all([get('/api/browser/status'), get('/api/queue'), get('/api/clips')]);
-      const pages = browser.pages.filter((p) => !/^(chrome|about):/.test(p.url)).length;
-      status.textContent =
-        browser.state === 'open'
-          ? `The clip browser is open (${pages} ${pages === 1 ? 'tab' : 'tabs'}).`
-          : browser.state === 'starting'
-            ? 'The clip browser is starting.'
-            : browser.error || 'The clip browser is closed. The first time, log in to Instagram in that window yourself.';
-      openBtn.textContent = browser.state === 'open' ? 'Show clip browser' : 'Open clip browser';
+      // tell the server which browser this page is in (once, and again if the clip saver shows up later)
+      if (told !== saverHere()) {
+        told = saverHere();
+        await call('/api/browser/hello', 'POST', { webdriver: navigator.webdriver, clip_saver: told });
+      }
+      const [st, queue, clips] = await Promise.all([call('/api/browser/status'), call('/api/queue'), call('/api/clips')]);
+      const x = st.extension;
+      const here = !!saverHere();
+      folder.textContent = x.dir;
+      browserLine.textContent = here ? 'You are in the clip browser.' : st.state === 'open' ? 'The clip browser is open.' : 'The clip browser is closed.';
+
+      const on = here || x.connected || x.seen_this_session;
+      saverLine.className = `small${on ? '' : ' muted'}`;
+      saverLine.replaceChildren(
+        ...[
+          on
+            ? h('span', {}, h('b', { style: 'color:var(--good)', text: 'Clip saver: on.' }), !here && !x.connected && x.seconds_ago != null ? ` Last heard from ${ago(x.seconds_ago)}.` : '')
+            : x.added_before
+              ? st.state === 'open'
+                ? 'Clip saver: not heard from yet. Open any page in the clip browser.'
+                : 'Clip saver: added. It turns on when the clip browser is open.'
+              : h('span', {}, h('b', { style: 'color:var(--warn)', text: 'Clip saver: not added yet.' }), ' Follow the steps below once.'),
+          x.webdriver === true ? h('div', { style: 'color:var(--bad)', text: 'Warning: websites can tell that window is automated. Stop and tell Claude.' }) : null,
+        ].filter(Boolean),
+      );
+
+      const wantSteps = showSteps ?? (!x.added_before && !here);
+      steps.hidden = !wantSteps;
+      stepsBtn.textContent = wantSteps ? 'Hide setup steps' : 'Show setup steps';
+      openBtn.textContent = here ? 'Open Instagram here' : 'Open clip browser';
+
       const active = queue.jobs.filter((j) => j.state === 'waiting' || j.state === 'downloading').length;
       const failed = queue.jobs.filter((j) => j.state === 'failed');
       downloads.textContent = [active ? `Downloading ${active}.` : '', failed.length ? `${failed.length} failed. Last one: ${failed.at(-1).error}` : ''].filter(Boolean).join(' ');
       count.textContent = `${clips.clips.length} ${clips.clips.length === 1 ? 'clip' : 'clips'} saved`;
     } catch (err) {
-      status.textContent = err.message;
+      browserLine.textContent = err.message;
     }
   }
   await refresh();

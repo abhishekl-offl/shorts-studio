@@ -1,22 +1,38 @@
-// The collector half of Shorts Studio: the clip browser, the save panel's messages, the download queue,
-// and the clip library's web API.
+// The collector half of Shorts Studio: messages from the clip saver extension, the download queue, the clip
+// library's web API, and the launcher for the clip browser window.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from '../lib/config.js';
 import { HttpError } from '../lib/http.js';
-import { readJson } from '../lib/store.js';
+import { readJson, writeJson } from '../lib/store.js';
 import { ClipBrowser } from './browser.js';
 import { DownloadQueue } from './download.js';
 import { MediaStore, permalink, shortcodeFromUrl } from './instagram.js';
 import { cleanScore, cleanTags, clipId, Library } from './library.js';
 import { resolveLink } from './ytdlp.js';
 
-/** Everything the collector keeps in memory. Filled by register(); exported so tests and scripts can drive it. */
-export const collector = { cfg: null, store: null, library: null, queue: null, browser: null };
+const EXTENSION_DIR = path.join(ROOT, 'extension');
+
+/** Everything the collector keeps in memory. Filled by register(); exported so tests and scripts can read it. */
+export const collector = {
+  cfg: null,
+  store: null,
+  library: null,
+  queue: null,
+  browser: null,
+  // what we have heard from the clip saver extension since this server started
+  ext: { seen_at: null, version: null, webdriver: null },
+  // the last time a Shorts Studio home page reported in, from whatever browser it was open in
+  homePage: null,
+  // page data handed over by the extension: how many pieces, how many posts found in them, by where they came from
+  captures: { pieces: 0, posts: 0, by_path: {} },
+};
 
 const categoriesFile = () => path.join(collector.cfg.dataDir, 'categories.json');
 const categories = () => readJson(categoriesFile(), { max: 20, score_max: 10, categories: [] });
+// written the first time the clip saver ever checks in, so later starts know it has been added to the profile
+const saverFile = () => path.join(collector.cfg.localDir, 'clip_saver.json');
 
 /** A captured Instagram post, in the shape the panel and the library page use. */
 function instagramMedia(m) {
@@ -34,13 +50,17 @@ function savedItems(media) {
 
 const withSaved = (media) => (media ? { media, saved: savedItems(media) } : { media: null, saved: {} });
 
-/** Look a link up: first in what the browser has captured, then with yt-dlp. */
+/** Look a link up: first in what the browser has handed over, then with yt-dlp. */
 async function resolveUrl(url) {
   if (!/^https?:\/\//i.test(String(url))) throw new HttpError(400, 'That is not a web link.');
   const code = shortcodeFromUrl(url);
   const seen = code && collector.store.get(code);
   if (seen?.complete) return instagramMedia(seen);
-  return resolveLink(collector.cfg, url);
+  try {
+    return await resolveLink(collector.cfg, url);
+  } catch (err) {
+    throw new HttpError(404, err.message); // an expected answer ("no video at that link"), not a server fault
+  }
 }
 
 /**
@@ -104,14 +124,36 @@ export function saveClips(payload) {
   return { ok: true, results };
 }
 
-/** Messages from the save panel inside the clip browser. The reply goes back to the panel that asked. */
-async function onPanel(msg, page) {
+/** Page data the extension handed over: JSON the page received or carried. Returns how many posts were found. */
+function takeCapture(msg) {
+  let { url, body } = msg;
+  if (typeof msg.packed === 'string') {
+    try {
+      ({ url, body } = JSON.parse(msg.packed));
+    } catch {
+      return { captured: 0 };
+    }
+  }
+  if (typeof body !== 'string') return { captured: 0 };
+  const n = collector.store.ingestBody(body);
+  const c = collector.captures;
+  c.pieces += 1;
+  c.posts += n;
+  const where = String(url || '').split('?')[0].slice(0, 60);
+  if (where in c.by_path || Object.keys(c.by_path).length < 40) c.by_path[where] = (c.by_path[where] || 0) + 1;
+  return { captured: n };
+}
+
+/** Messages from the clip saver: the Save clip panel in a page, or the extension's background part. */
+export async function onPanel(msg) {
   const { store, library, queue } = collector;
   switch (msg.type) {
     case 'hello': {
       const cats = categories();
       return { categories: cats.categories, score_max: cats.score_max || 10, tags: library.tags().slice(0, 300), jobs: queue.list() };
     }
+    case 'capture':
+      return takeCapture(msg);
     case 'peek': {
       // cheap check while the owner scrolls: do we know this clip, is it saved already?
       const m = msg.shortcode && store.get(msg.shortcode);
@@ -123,7 +165,7 @@ async function onPanel(msg, page) {
       return { ...withSaved(m ? instagramMedia(m) : null), complete: !!m?.complete };
     }
     case 'scripts': {
-      // the panel read these JSON blobs out of the page it is on (data the page already had)
+      // JSON blobs the panel read out of the page it is on (data the page already had)
       for (const blob of Array.isArray(msg.blobs) ? msg.blobs : []) store.ingestBody(String(blob));
       const m = store.get(msg.shortcode);
       return { ...withSaved(m ? instagramMedia(m) : null), complete: !!m?.complete };
@@ -132,11 +174,49 @@ async function onPanel(msg, page) {
       return withSaved(await resolveUrl(msg.url));
     case 'save':
       return saveClips(msg.payload || {});
+    case 'queue':
+      return { jobs: queue.list() };
     case 'tags':
       return { tags: library.tags().slice(0, 300) };
     default:
-      throw new Error(`Unknown message: ${msg.type}`);
+      throw new HttpError(400, `Unknown message: ${msg.type}`);
   }
+}
+
+/** Remember that the clip saver spoke to us, and what it said about its browser. */
+function noteSaver(msg) {
+  const e = collector.ext;
+  e.seen_at = Date.now();
+  if (msg.type !== 'hello') return;
+  if (msg.version) e.version = String(msg.version).slice(0, 20);
+  if (typeof msg.webdriver === 'boolean') e.webdriver = msg.webdriver; // false in a normal window: the page does not see automation
+  if (!fs.existsSync(saverFile())) writeJson(saverFile(), { first_seen_at: new Date().toISOString(), version: e.version });
+}
+
+/** Is the clip browser open, and has the clip saver in it been heard from? */
+export function browserStatus() {
+  const { cfg, browser, ext } = collector;
+  const b = browser.status();
+  const now = Date.now();
+  const open = b.state === 'open';
+  return {
+    state: b.state,
+    launched_at: b.launched_at,
+    extension: {
+      id: cfg.extensionId,
+      dir: EXTENSION_DIR,
+      version: ext.version,
+      added_before: fs.existsSync(saverFile()), // it has checked in at least once, ever
+      seen_at: ext.seen_at ? new Date(ext.seen_at).toISOString() : null,
+      seconds_ago: ext.seen_at ? Math.round((now - ext.seen_at) / 1000) : null,
+      // heard from in the last 45 seconds (a Shorts Studio page in the clip browser says hello every 30)
+      connected: open && ext.seen_at != null && now - ext.seen_at < 45000,
+      // heard from since this window was started (or, for a window that was already open, since the server started)
+      seen_this_session: open && ext.seen_at != null && (browser.launchedAt == null || ext.seen_at >= browser.launchedAt),
+      webdriver: ext.webdriver,
+    },
+    home_page: collector.homePage,
+  };
 }
 
 export async function register(app, cfg) {
@@ -144,23 +224,25 @@ export async function register(app, cfg) {
   collector.store = new MediaStore();
   collector.library = new Library(cfg.clipLibrary);
   collector.queue = new DownloadQueue({ cfg, library: collector.library });
-  const env = process.env; // test switches only; a normal start uses none of them
   collector.browser = new ClipBrowser({
     chrome: cfg.chrome,
-    profileDir: env.SS_BROWSER_PROFILE || path.join(cfg.localDir, 'browser_profile'),
-    startUrls: env.SS_BROWSER_NO_START ? [] : [`http://127.0.0.1:${cfg.port}/`, 'https://www.instagram.com/'],
-    headless: !!env.SS_BROWSER_HEADLESS,
-    userAgent: env.SS_BROWSER_UA || null,
-    windowSize: env.SS_BROWSER_HEADLESS ? '1440,900' : null,
-    panelSource: () => fs.readFileSync(path.join(ROOT, 'web/collector/panel.js'), 'utf8'),
-    store: collector.store,
-    onPanel,
+    profileDir: process.env.SS_BROWSER_PROFILE || path.join(cfg.localDir, 'browser_profile'), // the override is for tests
   });
-  // tell every open panel when a download starts, ends or fails
-  collector.queue.on('change', (job) => collector.browser.broadcast({ type: 'queue', job, jobs: collector.queue.list() }));
+  const saverOrigin = `chrome-extension://${cfg.extensionId}`;
+  const home = `http://127.0.0.1:${cfg.port}/`;
 
   const clipOut = (c) => ({ ...c, media_url: `/clips/${c.file}`, thumb_url: c.thumb ? `/clips/${c.thumb}` : null });
 
+  // ---- the clip saver extension
+  app.post('/api/ext', async (req, res, ctx) => {
+    const body = await ctx.json();
+    const msg = body?.msg;
+    if (!msg || typeof msg.type !== 'string') throw new HttpError(400, 'Bad message.');
+    if (req.headers.origin === saverOrigin) noteSaver(msg);
+    return (await onPanel(msg)) || {};
+  });
+
+  // ---- the clip library
   app.get('/api/categories', () => categories());
   app.get('/api/tags', () => ({ tags: collector.library.tags() }));
   app.get('/api/clips', () => ({ clips: collector.library.all().map(clipOut) }));
@@ -201,14 +283,32 @@ export async function register(app, cfg) {
     return { ok: true };
   });
 
-  app.post('/api/browser/open', async () => {
+  // ---- the clip browser window (a plain Chrome with its own profile; see browser.js)
+  const openBrowser = (urls) => {
     try {
-      return await collector.browser.open();
+      collector.browser.open(urls);
     } catch (err) {
       throw new HttpError(500, err.message);
     }
+    return browserStatus();
+  };
+  app.post('/api/browser/open', () => {
+    // Until the clip saver has been added, the second tab is Chrome's extensions page (where he adds it).
+    const second = fs.existsSync(saverFile()) ? 'https://www.instagram.com/' : 'chrome://extensions/';
+    return openBrowser(collector.browser.running() ? [second] : [home, second]);
   });
-  app.get('/api/browser/status', () => collector.browser.status());
+  app.post('/api/browser/extensions-page', () => openBrowser(['chrome://extensions/']));
+  app.get('/api/browser/status', () => browserStatus());
+  // a Shorts Studio home page says which browser it is in (the home card sends this)
+  app.post('/api/browser/hello', async (req, res, ctx) => {
+    const body = await ctx.json();
+    collector.homePage = { at: new Date().toISOString(), webdriver: typeof body.webdriver === 'boolean' ? body.webdriver : null, clip_saver: body.clip_saver ? String(body.clip_saver).slice(0, 20) : null };
+    return browserStatus();
+  });
+  app.post('/api/extension/reveal', () => {
+    spawn('open', ['-R', EXTENSION_DIR], { stdio: 'ignore' }).unref();
+    return { ok: true };
+  });
 
   // Only the two folders a page needs: the library's index and trash are not served.
   collector.library.ensureDirs();

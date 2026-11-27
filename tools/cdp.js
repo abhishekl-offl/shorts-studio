@@ -1,6 +1,9 @@
 // Chrome DevTools Protocol over a pipe. Chrome started with --remote-debugging-pipe reads commands on its
 // file descriptor 3 and writes replies and events on 4, as JSON messages separated by a NUL byte.
 // A pipe (not a port) means only the process that started Chrome can control it.
+//
+// For tools and tests only: hidden throwaway Chromes that take pictures or run checks. Never attach this to the
+// owner's clip browser. A debugger there marks his logged-in browsing as automated (navigator.webdriver is true).
 import { EventEmitter } from 'node:events';
 
 export class Cdp extends EventEmitter {

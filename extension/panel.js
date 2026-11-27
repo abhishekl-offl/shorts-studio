@@ -1,6 +1,7 @@
-// The "Save clip" panel. The clip browser puts this script into every page it shows, in its own script world,
-// so the page's code cannot see or change it. It never clicks, scrolls or loads anything on the page: it reads
-// the address and what is on screen, and talks only to Shorts Studio (through __ssSend / __ssRecv).
+// The "Save clip" panel. The clip saver extension puts this script into every page, in the extension's own script
+// world, so the page's code cannot see or change it. It never clicks, scrolls or loads anything on the page: it
+// reads the address and what is on screen, and talks only to Shorts Studio on this computer (through the
+// extension's background part).
 //
 // Keys: S opens the panel. Inside it: a letter picks the category, 1 to 9 and 0 pick the score, / goes to the
 // tags box, Enter downloads, Esc closes. While the panel has focus no key reaches the page.
@@ -8,56 +9,74 @@
   'use strict';
   if (window.top !== window || globalThis.__ssPanel) return;
   if (!/^https?:$/.test(location.protocol)) return;
-  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return; // Shorts Studio's own pages
+  // Shorts Studio's own pages get no panel (the manifest leaves them out too)
+  if (typeof SS_SERVER === 'string' && (location.origin === SS_SERVER || location.origin === SS_SERVER.replace('127.0.0.1', 'localhost'))) return;
   globalThis.__ssPanel = true;
 
   const IS_IG = /(^|\.)instagram\.com$/.test(location.hostname);
+  const MENTIONS_MEDIA = /"(video_versions|image_versions2|carousel_media|video_url|display_url|edge_sidecar_to_children)"/;
 
   // ---------------------------------------------------------------- talking to Shorts Studio
-  let seq = 0;
-  const waiting = new Map();
-  const bound = new Promise((resolve, reject) => {
-    let tries = 0;
-    const check = () => {
-      if (typeof globalThis.__ssSend === 'function') return resolve();
-      if (++tries > 200) return reject(new Error('Shorts Studio is not answering. Start it again, then reload this page.'));
-      setTimeout(check, 50);
-    };
-    globalThis.__ssReady = check;
-    check();
-  });
-  bound.catch(() => {});
+  const OFFLINE = 'Shorts Studio is not running. Start it, then press S again.';
+  const RELOADED = 'The clip saver was updated. Reload this page, then press S again.';
 
+  /** Ask Shorts Studio something and wait for the answer. The extension's background part carries the message. */
   function rpc(type, payload = {}, timeoutMs = 15000) {
-    return bound.then(
-      () =>
-        new Promise((resolve, reject) => {
-          const id = ++seq;
-          const timer = setTimeout(() => {
-            waiting.delete(id);
-            reject(new Error('Shorts Studio is not answering. Start it again, then reload this page.'));
-          }, timeoutMs);
-          waiting.set(id, { resolve, reject, timer });
-          globalThis.__ssSend(JSON.stringify({ id, type, ...payload }));
-        }),
-    );
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(value);
+      };
+      const timer = setTimeout(() => finish(reject, new Error(OFFLINE)), timeoutMs);
+      try {
+        chrome.runtime.sendMessage({ msg: { type, ...payload }, title: document.title }, (reply) => {
+          if (chrome.runtime.lastError || !reply) return finish(reject, new Error(OFFLINE));
+          if (reply.error) return finish(reject, new Error(reply.error));
+          finish(resolve, reply);
+        });
+      } catch {
+        finish(reject, new Error(RELOADED)); // the extension was reloaded while this page stayed open
+      }
+    });
   }
 
-  globalThis.__ssRecv = (text) => {
-    const msg = JSON.parse(text);
-    if (msg.re != null) {
-      const w = waiting.get(msg.re);
-      if (!w) return;
-      waiting.delete(msg.re);
-      clearTimeout(w.timer);
-      if (msg.error) w.reject(new Error(msg.error));
-      else w.resolve(msg);
-    } else if (msg.type === 'queue') onQueue(msg);
-  };
+  /** Pass something along without waiting for an answer. */
+  function tell(type, payload) {
+    try {
+      chrome.runtime.sendMessage({ msg: { type, ...payload } }, () => void chrome.runtime.lastError);
+    } catch {
+      /* reloaded: nothing to do until the page is loaded again */
+    }
+  }
+
+  // ---------------------------------------------------------------- page data, passed along (Instagram only)
+  // Shorts Studio learns each post's video file link from data the page already has. Two sources, both passive:
+  // copies of the answers the page got to its own requests (capture.js hands them over as a DOM event), and the
+  // JSON a page carries in its own <script> tags when it loads.
+  if (location.hostname === 'www.instagram.com') {
+    document.addEventListener('shorts-studio-capture', (e) => {
+      if (typeof e.detail === 'string' && e.detail.length < 32e6) tell('capture', { packed: e.detail });
+    });
+  }
+  function passEmbeddedData() {
+    let total = 0;
+    for (const s of document.scripts) {
+      if (s.type !== 'application/json') continue;
+      const text = s.textContent || '';
+      if (text.length < 200 || text.length > 6e6 || !MENTIONS_MEDIA.test(text)) continue;
+      total += text.length;
+      if (total > 16e6) break;
+      tell('capture', { url: location.pathname, body: text });
+    }
+  }
 
   // ---------------------------------------------------------------- state
   const S = {
     open: false,
+    ready: false, // Shorts Studio has answered our hello (categories and tags are loaded)
     cats: [],
     scoreMax: 10,
     allTags: [], // tags used before, most used first
@@ -492,7 +511,18 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     S.ident = identify();
     toastEl.classList.add('hidden');
     panelEl.classList.remove('hidden');
-    if (!S.clip || S.clip.status === 'none' || S.clip.key !== keyOf(S.ident)) loadClip(S.ident);
+    if (!S.ready) {
+      // Shorts Studio did not answer when this page loaded: try again now, and say so plainly if it is still off
+      S.clip = { ident: null, key: null, status: 'none', media: null, saved: {}, note: 'Connecting to Shorts Studio.' };
+      render();
+      hello().then(
+        () => S.open && loadClip(S.ident),
+        (err) => {
+          S.clip.note = err.message;
+          render();
+        },
+      );
+    } else if (!S.clip || S.clip.status === 'none' || S.clip.key !== keyOf(S.ident)) loadClip(S.ident);
     else render();
     panelEl.focus({ preventScroll: true });
   }
@@ -563,6 +593,7 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
       if (!still()) return;
       clip.status = 'none';
       clip.note = err.message;
+      if (err.message === OFFLINE) S.ready = false; // the next S says hello again first
     }
     render();
   }
@@ -599,6 +630,8 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
       });
       const queued = r.results.filter((x) => x.state === 'queued').length;
       toast(queued > 1 ? `Saved ${queued} clips. Downloading in the background.` : queued ? 'Saved. Downloading in the background.' : 'Updated.');
+      for (const x of r.results) if (x.state === 'queued' && !S.jobs.some((j) => j.job === x.job)) S.jobs.push({ job: x.job, id: x.id, title: x.id, state: 'waiting', error: null });
+      if (queued) watchDownloads();
       S.allTags = [...new Set([...S.tags, ...S.allTags])];
       S.clip = null;
       S.busy = false;
@@ -611,11 +644,32 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     }
   }
 
-  function onQueue(msg) {
-    S.jobs = msg.jobs || [];
-    if (msg.job?.state === 'failed') {
-      S.failed = msg.job;
-      toast(`A download failed: ${msg.job.error}`, 'bad');
+  // Downloads run in Shorts Studio. While some of ours are unfinished, ask now and then how they are doing.
+  const unfinished = (j) => j.state === 'waiting' || j.state === 'downloading';
+  let watchTimer = null;
+  function watchDownloads() {
+    if (watchTimer) return;
+    const look = async () => {
+      watchTimer = null;
+      try {
+        applyJobs((await rpc('queue')).jobs || []);
+      } catch {
+        return; // Shorts Studio went away: the next save starts the watch again
+      }
+      if (S.jobs.some(unfinished)) watchTimer = setTimeout(look, 1500);
+    };
+    watchTimer = setTimeout(look, 1200);
+  }
+  function applyJobs(jobs) {
+    const was = new Map(S.jobs.map((j) => [j.job, j.state]));
+    S.jobs = jobs;
+    for (const j of jobs) {
+      const before = was.get(j.job);
+      if (!before || before === j.state) continue;
+      if (j.state === 'failed') {
+        S.failed = j;
+        toast(`A download failed: ${j.error}`, 'bad');
+      } else if (j.state === 'done') lastKey = undefined; // look the clip on screen up again: the tab turns to "Saved"
     }
     if (!hostEl) return;
     renderJobs();
@@ -711,7 +765,7 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     if (S.open) renderLock();
     clearTimeout(peekTimer);
     const ident = S.ident;
-    if (ident) {
+    if (ident && S.ready) {
       peekTimer = setTimeout(() => {
         rpc('peek', ident.site === 'instagram' ? { shortcode: ident.code } : { url: ident.url })
           .then((r) => {
@@ -725,21 +779,24 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     }
   }
 
+  /** Say hello to Shorts Studio and load what the panel needs: categories, past tags, downloads in progress. */
+  function hello() {
+    return rpc('hello', { from: 'panel', webdriver: navigator.webdriver }).then((r) => {
+      S.ready = true;
+      S.cats = r.categories || [];
+      S.scoreMax = r.score_max || 10;
+      S.allTags = (r.tags || []).map((t) => t.tag);
+      S.jobs = r.jobs || [];
+      if (S.jobs.some(unfinished)) watchDownloads();
+      lastKey = undefined; // look the clip on screen up now that we are connected
+    });
+  }
+
   function start() {
     build();
     render();
-    rpc('hello', { url: location.href })
-      .then((r) => {
-        S.cats = r.categories || [];
-        S.scoreMax = r.score_max || 10;
-        S.allTags = (r.tags || []).map((t) => t.tag);
-        S.jobs = r.jobs || [];
-        render();
-      })
-      .catch((err) => {
-        setMsg(err.message, 'bad');
-        render();
-      });
+    hello().then(render, () => {}); // if Shorts Studio is off, pressing S tries again and says so
+    if (location.hostname === 'www.instagram.com') passEmbeddedData();
     tick();
     setInterval(tick, 400);
   }

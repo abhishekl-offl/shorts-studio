@@ -159,8 +159,8 @@ export class Timeline {
   }
 
   labelOf(it, track) {
-    if (it.type === 'clip') return it.label || it.src.split('/').pop();
-    if (it.type === 'freeze') return 'Hold';
+    if (it.type === 'clip') return `${it.label || it.src.split('/').pop()}  ${dur(it).toFixed(1)} s`;
+    if (it.type === 'freeze') return `Hold  ${dur(it).toFixed(1)} s`;
     if (it.type === 'card' || it.type === 'text') return it.text || '';
     const name = it.sound ? this.app.soundName(it.sound) : it.label || it.src.split('/').pop();
     const db = it.gain_db ?? 0;

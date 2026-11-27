@@ -2,14 +2,14 @@
 
 Local tools for the owner's Shorts channels (Oops Diary, Unreal Shorts TV). Two halves in one small server:
 
-- **Collector**: he browses Instagram (or any site) in a dedicated Chrome window, presses S on a clip, picks a category, tags and a score, and it downloads into the clip library.
+- **Collector**: he browses Instagram (or any site) in a dedicated Chrome window (its own profile, plus the small extension in `extension/`), presses S on a clip, picks a category, tags and a score, and it downloads into the clip library.
 - **Editor**: Claude builds the first cut of a reel as a project file; he changes it on a timeline (clips, words, music, sound effects) and exports. His changes are recorded and shape the next first cut.
 
 The owner does not read code. Show results (the page, screenshots, an MP4), use plain words, and no em or en dashes in anything he reads, including UI text.
 
 ## Run, test
 - Start: `node server/index.js` (port 4777), or double-click `Start Shorts Studio.command`. Pages: `/` home, `/library/`, `/editor/?p=<project id>`.
-- Tests: `node --test`. Node 22 or later. **No npm dependencies, no build step.** Keep it that way unless he agrees to a download.
+- Tests: `node --test`. Collector against a hidden throwaway Chrome: `node test/collector_live.js <dry|save|multi|library|home>`. Node 22 or later. **No npm dependencies, no build step.** Keep it that way unless he agrees to a download.
 - ffmpeg, ffprobe and yt-dlp are the copies in `../tools/` (see `server/lib/config.js`). Chrome is the installed app.
 
 ## Where things live
@@ -22,6 +22,7 @@ The owner does not read code. Show results (the page, screenshots, an MP4), use 
 | Categories | `data/categories.json` | At most 20. One per clip: the first that fits, top to bottom |
 | Projects | `projects/<id>/` | `project.json` (working cut), `baseline.json` (first cut as handed over), `history/` (copy per export). Not committed |
 | Exports | `exports/` | Not committed |
+| Clip saver extension | `extension/` | Loaded by hand, once, into the clip browser's profile. Chrome remembers the folder path. Talks only to `127.0.0.1:4777` |
 | Browser profile, caches | `local/` | Holds his site logins. Never commit, never read cookies from it |
 
 Media inside a project is named by reference, never by full path: `yt:<path in the channel folder>`, `sfx:<file>`, `clip:<path in clip_library>`, `proj:<path in projects>` (`resolveSrc` in `server/lib/config.js`).
@@ -55,18 +56,20 @@ audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fad
 ```
 - The video track is packed end to end; `start` is recomputed. Everything else is placed freely by `start`.
 - Footage always plays at normal speed. To give the voice more time, hold a frame (`freeze`).
-- `view: { from: [x, y, w, h], to: [x, y, w, h] }` is the part of the source frame shown, in source pixels, easing from one to the other (a push-in). Absent means fill the frame.
+- `view: { from: [x, y, w, h], to: [x, y, w, h] }` is the part of the source frame shown, in source pixels, easing from one to the other (a push-in). Absent means fill the frame (crop to fit), or with `fit: "contain"` show the whole picture with black bars.
 - `sound` is the file name in the sound library (then `src` is `sfx:<file>`). `fit_video: true` makes music run to the end of the video, never past `max_out` (set it to the saved cut's end when the track has one).
 - A voice item's `caption: { group, words: [{ w, s, e }] }` (seconds into its file) feeds the diary page when `captions.style` is `diary`; a new `group` starts a new line.
 - Text styles are in `web/editor/overlays.js` (`TEXT_STYLES`). Timeline rules are in `web/editor/model.js`, with tests.
 
 ## How the pieces fit
+- Collector: `extension/panel.js` (the Save clip panel, in the extension's own script world) and `extension/capture.js` (reads copies of the answers Instagram's page gets to its own data requests) hand everything to `extension/background.js`, which posts to `POST /api/ext`. The server reads post data with `server/collector/instagram.js`, downloads the chosen file (`download.js`, plain fetch, no cookies; `ytdlp.js` for other sites) and writes `clip_library/clips.json` (`library.js`). `server/collector/browser.js` only starts Chrome with the profile folder and the start pages.
 - `web/editor/model.js`, `rank.js` and `overlays.js` are shared by the page and the server. The preview and the export draw text with the same `drawOverlays()`, so the export matches the preview: during an export a hidden Chrome opens `web/editor/render.html` and posts the text layer frame by frame to ffmpeg (`server/editor/export.js`).
 - Edits go through `beginEdit / draft / commit` in `web/editor/main.js`: one undo step, one save, and the judgments for that edit. An undo takes its judgments back.
 - "Keep sounds with clips" (`editVideo`, anchors in `model.js`): when a clip is trimmed, moved or removed, the sounds, words and voice on it follow.
 
 ## Rules that must hold
 - **The collector is passive on Instagram.** It reads what the page already received and downloads the file he chose. It never clicks, scrolls, navigates or calls Instagram by itself, and never uses cookies for downloads. His accounts must not be flagged for automation. Never log in for him.
+- **No debugger on his clip browser, ever.** Chrome started with a remote debugging pipe or port marks itself as automated (`navigator.webdriver` is true; measured on Chrome 158), and switches that hide the mark are not acceptable. His window is started with the profile folder and start pages only. A debugger is allowed in tests, on throwaway headless profiles (`tools/cdp.js`). A unit test guards this.
 - **No blurring, cropping or covering another creator's watermark or credit.** The editor has no such tool on purpose. Clips are published only with the filmer's permission and credit; he handles permission himself.
 - The server listens on 127.0.0.1 only and refuses other origins. Keep both checks.
 - Deleting a clip moves it to `clip_library/trash/`. Nothing is hard-deleted.

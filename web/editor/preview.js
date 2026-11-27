@@ -337,12 +337,18 @@ export class Preview {
 
     const info = srcInfo[active.src];
     if (info?.width) {
-      const u = Math.min(1, Math.max(0, (this.t - active.start) / Math.max(EPS, dur(active))));
-      const r = viewRect(active, info.width, info.height, u, project.width, project.height);
-      const s = project.width / r[2];
       el.style.width = `${info.width}px`;
       el.style.height = `${info.height}px`;
-      el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
+      if (active.fit === 'contain' && !active.view) {
+        // show the whole picture, centred, with black above and below (or at the sides)
+        const s = Math.min(project.width / info.width, project.height / info.height);
+        el.style.transform = `translate(${(project.width - info.width * s) / 2}px, ${(project.height - info.height * s) / 2}px) scale(${s})`;
+      } else {
+        const u = Math.min(1, Math.max(0, (this.t - active.start) / Math.max(EPS, dur(active))));
+        const r = viewRect(active, info.width, info.height, u, project.width, project.height);
+        const s = project.width / r[2];
+        el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
+      }
     }
   }
 }

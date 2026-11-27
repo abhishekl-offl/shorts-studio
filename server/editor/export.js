@@ -25,6 +25,7 @@ export function hasOverlay(project) {
 
 /** The ffmpeg filter that frames a source for one item: a fixed crop, or a slow move from one crop to another. */
 function viewFilter(item, info, seconds, W, H) {
+  if (item.fit === 'contain' && !item.view) return `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`;
   if (!viewMoves(item)) {
     const [x, y, w, h] = viewRect(item, info.width, info.height, 0, W, H);
     return `crop=${n3(w)}:${n3(h)}:${n3(x)}:${n3(y)},scale=${W}:${H}:flags=lanczos`;

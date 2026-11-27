@@ -178,6 +178,10 @@ export class Inspector {
   clip(item) {
     const info = this.app.state.srcInfo[item.src] || {};
     const trimTo = (edge) => this.app.trimToPlayhead(item.id, edge);
+    const { width, height } = this.app.state.project;
+    const shapeDiffers = info.width && Math.abs(info.width / info.height - width / height) > 0.03;
+    const whole = item.fit === 'contain';
+    const setFit = (fit) => this.app.edit('Framing', (p) => (findItem(p, item.id).item.fit = fit));
     return [
       h('div', { class: 'muted small', style: 'margin-bottom:8px' }, `${item.label || ''} uses ${sec(item.in)} to ${sec(item.out)} of a ${sec(info.duration || 0)} clip`),
       h(
@@ -186,7 +190,21 @@ export class Inspector {
         h('button', { class: 'btn small', onclick: () => trimTo('l'), title: 'Shortcut: [' }, 'Start here (at playhead)'),
         h('button', { class: 'btn small', onclick: () => trimTo('r'), title: 'Shortcut: ]' }, 'End here (at playhead)'),
       ),
+      shapeDiffers && !item.view
+        ? h(
+            'div',
+            { class: 'field' },
+            h('span', { class: 'small muted' }, 'This clip is not the shape of a Short'),
+            h(
+              'div',
+              { class: 'row' },
+              h('button', { class: `btn small${whole ? '' : ' on'}`, onclick: () => setFit('cover') }, 'Fill the frame (crops the sides)'),
+              h('button', { class: `btn small${whole ? ' on' : ''}`, onclick: () => setFit('contain') }, 'Show the whole picture'),
+            ),
+          )
+        : null,
       info.hasAudio ? this.volume(item, 'clip') : h('div', { class: 'muted small' }, 'This clip has no sound of its own.'),
+      info.hasAudio && findItem(this.app.state.project, item.id).track.muted ? h('div', { class: 'muted small' }, 'The clips\' own sound is switched off for this reel. Turn it on with the button on the Video row.') : null,
     ];
   }
 

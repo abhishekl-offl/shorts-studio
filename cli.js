@@ -43,7 +43,8 @@ async function newProject() {
     const src = clip ? `clip:${clip.file}` : ref;
     const info = await probe(resolveSrc(src));
     if (!info.hasVideo) fail(`${ref} has no picture.`);
-    items.push({ id: `v${i + 1}`, type: 'clip', src, in: 0, out: Math.round(info.duration * 1000) / 1000, start, gain_db: 0, label: clip ? `${i + 1}. ${clip.category}${clip.source?.username ? ` @${clip.source.username}` : ''}` : `Clip ${i + 1}`, ...(clip ? { clip_id: clip.id } : {}) });
+    const wide = info.width / info.height > (1080 / 1920) * 1.25; // a landscape or square clip: show all of it rather than crop
+    items.push({ id: `v${i + 1}`, type: 'clip', src, in: 0, out: Math.round(info.duration * 1000) / 1000, start, gain_db: 0, ...(wide ? { fit: 'contain' } : {}), label: clip ? `${i + 1}. ${clip.category}${clip.source?.username ? ` @${clip.source.username}` : ''}` : `Clip ${i + 1}`, ...(clip ? { clip_id: clip.id } : {}) });
     start += info.duration;
   }
   saveProject(id, {

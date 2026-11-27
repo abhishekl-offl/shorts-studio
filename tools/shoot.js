@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from '../server/lib/config.js';
-import { Cdp } from '../server/collector/cdp.js';
+import { Cdp } from './cdp.js';
 
 const args = process.argv.slice(2);
 const opt = { size: '1440x900', wait: '4000', eval: '', scale: '1.5' };
