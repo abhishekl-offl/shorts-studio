@@ -13,7 +13,7 @@ Close the Terminal window to stop.
 ## Collect clips
 **First time only (about one minute):**
 1. On the home page press **Open clip browser**. A separate Chrome window opens. It has its own logins and never touches your everyday Chrome.
-2. That window shows Chrome's Extensions page. Turn on **Developer mode** (top right), press **Load unpacked**, and choose the `extension` folder inside this folder. The home page has buttons to copy the folder path and to show the folder in Finder.
+2. In that window open Chrome's Extensions page: paste `chrome://extensions` into the address bar and press Return (the home page has a button that copies it). Turn on **Developer mode** (top right), press **Load unpacked**, and choose the `extension` folder inside this folder. The home page has buttons to copy the folder path and to show the folder in Finder.
 3. The home page now says **Clip saver: on**. Press **Open clip browser** again and Instagram opens in that window. Log in yourself. A spare account is the safest choice.
 
 **Every time after that:**

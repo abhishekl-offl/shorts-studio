@@ -293,11 +293,12 @@ export async function register(app, cfg) {
     return browserStatus();
   };
   app.post('/api/browser/open', () => {
-    // Until the clip saver has been added, the second tab is Chrome's extensions page (where he adds it).
-    const second = fs.existsSync(saverFile()) ? 'https://www.instagram.com/' : 'chrome://extensions/';
-    return openBrowser(collector.browser.running() ? [second] : [home, second]);
+    // Once the clip saver has been added, Instagram opens too. Before that only this home page opens: he adds
+    // the saver on Chrome's Extensions page, which he has to open himself (Chrome ignores chrome:// addresses
+    // given at launch; checked on Chrome 158).
+    const pages = fs.existsSync(saverFile()) ? ['https://www.instagram.com/'] : [];
+    return openBrowser(collector.browser.running() ? (pages.length ? pages : [home]) : [home, ...pages]);
   });
-  app.post('/api/browser/extensions-page', () => openBrowser(['chrome://extensions/']));
   app.get('/api/browser/status', () => browserStatus());
   // a Shorts Studio home page says which browser it is in (the home card sends this)
   app.post('/api/browser/hello', async (req, res, ctx) => {

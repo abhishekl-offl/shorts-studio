@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as M from '../web/editor/model.js';
 import { fit, rankAlternatives } from '../web/editor/rank.js';
-import { diffAgainstBaseline } from '../server/editor/learn.js';
+import { diffAgainstBaseline, summarise } from '../server/editor/learn.js';
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg || ''} expected ${b}, got ${a}`);
 
@@ -172,4 +172,30 @@ test('the export summary says what changed since the first cut', () => {
   assert.deepEqual(s.added, ['bonk.mp3']);
   assert.deepEqual(s.kept, ['bed.mp3']);
   assert.equal(s.sound_levels['alert.mp3'], -9);
+});
+
+test('learning: undone choices do not count, and only the latest export of a project counts', () => {
+  const slot = { when: ['Shock'] };
+  const log = [
+    { type: 'replace', jid: 'j1', project: 'p', from: 'boom.mp3', to: 'alert.mp3', slot },
+    { type: 'undo', ref: 'j1' },
+    { type: 'replace', jid: 'j2', project: 'p', from: 'boom.mp3', to: 'pipe.mp3', slot },
+    { type: 'undo', ref: 'j2' },
+    { type: 'redo', ref: 'j2' },
+    { type: 'remove', jid: 'j3', project: 'p', sound: 'bonk.mp3', placed_by: 'claude', slot },
+    { type: 'remove', jid: 'j4', project: 'p', sound: 'mine.mp3', placed_by: 'owner', slot },
+    { type: 'export', project: 'p', summary: { kept: ['bed.mp3'], levels: { sfx: [-6] }, sound_levels: { 'pipe.mp3': -6 } } },
+    { type: 'export', project: 'p', summary: { kept: ['bed.mp3'], levels: { sfx: [-9] }, sound_levels: { 'pipe.mp3': -9 } } },
+    { type: 'export', project: 'q', summary: { kept: ['bed.mp3'], levels: { sfx: [-3] }, sound_levels: {} } },
+  ];
+  const l = summarise(log);
+  assert.equal(l.sounds['alert.mp3'], undefined, 'the undone swap left no trace');
+  assert.equal(l.sounds['pipe.mp3'].picked, 1, 'the redone swap counts once');
+  assert.equal(l.sounds['boom.mp3'].replaced, 1);
+  assert.equal(l.when.shock['pipe.mp3'], 1);
+  assert.equal(l.sounds['bonk.mp3'].removed, 1, 'removing a sound placed for him is a judgment');
+  assert.equal(l.sounds['mine.mp3'], undefined, 'removing a sound he added himself is not');
+  assert.equal(l.sounds['bed.mp3'].kept, 2, 'one per project, not one per export');
+  assert.equal(l.sounds['pipe.mp3'].level_db, -9, 'the latest export of the project sets the level');
+  assert.deepEqual(l.levels.sfx, { median_db: -6, n: 2 });
 });

@@ -36,7 +36,7 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 6. **Every sound gets a `slot`:** `when` (tags from the library's own vocabulary that describe this moment), `moment` (one plain sentence he will read), `alts` (3 to 5 runners-up in order, each with a short plain `why`), `picked_by: "claude"`. The editor shows `alts` first when he clicks the sound.
 7. **Cuts:** a sound with a saved cut is always used with that cut. Otherwise start a sound effect at its `lead` (`warmLeads()` in `server/editor/sounds.js`), so its attack lands on the frame it is placed at.
 8. `node cli.js baseline <id>` if you revised the cut after first opening it, so the baseline is what he was actually handed. Then give him `http://127.0.0.1:4777/editor/?p=<id>`.
-9. **Export only on his word:** `node cli.js export <id>` (server running), or he presses Export. Afterwards read the `export` judgment: it lists what he kept, swapped, removed, added, re-cut and moved.
+9. **Export only on his word:** `node cli.js export <id>` (server running), or he presses Export. Afterwards read the `export` judgment: it lists what he kept, swapped, removed, added, re-cut and moved. For a render that is only your own check, use `node cli.js export <id> --check`: it records nothing, so your tests are never mistaken for his choices.
 
 ## Project file
 ```

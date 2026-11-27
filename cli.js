@@ -5,7 +5,9 @@
 //        Start a project with the clips in order, each at full length. A clip is a clip library id
 //        (for example ig_CbIDNhuBWcQ_2) or a media reference such as yt:research/x/clip.mp4.
 //   node cli.js baseline <id>     Mark the project as it is now as the first cut handed to the owner.
-//   node cli.js export <id>       Render the project to exports/ (the server must be running).
+//   node cli.js export <id>       Render the project to exports/ (the server must be running). This records the
+//                                 cut as the owner's final cut, so run it only on his word.
+//   node cli.js export <id> --check   A test render for your own checking: nothing is recorded or learned.
 //   node cli.js list              List projects.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +74,7 @@ async function exportProject() {
   if (!id) fail('Which project? node cli.js export <id>');
   let job;
   try {
-    const r = await fetch(`${base}/api/projects/${id}/export`, { method: 'POST' });
+    const r = await fetch(`${base}/api/projects/${id}/export${args.includes('--check') ? '?check=1' : ''}`, { method: 'POST' });
     const j = await r.json();
     if (!r.ok) fail(j.error);
     job = j.job;

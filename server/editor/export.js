@@ -52,13 +52,16 @@ async function buildGraph(project, workDir) {
   const frame = (t) => Math.round(t * fps);
   const vLabels = [];
 
-  const placeAudio = (inLabel, seconds, start, gainDb, fadeIn, fadeOut) => {
+  const placeAudio = (inLabel, channels, seconds, start, gainDb, fadeIn, fadeOut) => {
     const fi = Math.max(0.004, fadeIn || 0);
     const fo = Math.max(0.004, fadeOut || 0);
     const label = `a${audio.length}`;
     const delay = Math.round(start * 1000);
+    // A one-channel sound goes to both speakers at full level, exactly as the editor preview plays it.
+    // (ffmpeg's own mono-to-stereo conversion lowers it by 3 dB, which made exports quieter than the preview.)
+    const toStereo = channels === 1 ? 'aformat=sample_fmts=fltp,pan=stereo|c0=c0|c1=c0' : 'aformat=sample_fmts=fltp:channel_layouts=stereo';
     filters.push(
-      `[${inLabel}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=${n3(seconds)},asetpts=PTS-STARTPTS,` +
+      `[${inLabel}]aresample=48000,${toStereo},atrim=duration=${n3(seconds)},asetpts=PTS-STARTPTS,` +
         `volume=${n3(gainDb)}dB,afade=t=in:d=${n3(fi)},afade=t=out:st=${n3(Math.max(0, seconds - fo))}:d=${n3(fo)}` +
         (delay > 0 ? `,adelay=${delay}:all=1` : '') +
         `[${label}]`,
@@ -77,7 +80,7 @@ async function buildGraph(project, workDir) {
       const info = await probe(file);
       const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.5), '-i', file]);
       filters.push(`[${i}:v]fps=${fps},${viewFilter(it, info, seconds, W, H)},${tail}`);
-      if (info.hasAudio && !vTrack.muted && !it.muted && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, seconds, it.start, it.gain_db ?? 0, 0, 0);
+      if (info.hasAudio && !vTrack.muted && !it.muted && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, seconds, it.start, it.gain_db ?? 0, 0, 0);
     } else if (it.type === 'freeze') {
       const file = resolveSrc(it.src);
       const info = await probe(file);
@@ -107,8 +110,9 @@ async function buildGraph(project, workDir) {
     for (const it of t.items) {
       const seconds = dur(it);
       if (seconds <= 0.01 || it.muted || (it.gain_db ?? 0) <= -60 || it.start >= total) continue;
-      const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.25), '-i', resolveSrc(it.src)]);
-      placeAudio(`${i}:a`, seconds, it.start, it.gain_db ?? 0, it.fade_in, it.fade_out);
+      const file = resolveSrc(it.src);
+      const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.25), '-i', file]);
+      placeAudio(`${i}:a`, (await probe(file)).audioChannels, seconds, it.start, it.gain_db ?? 0, it.fade_in, it.fade_out);
     }
   }
   if (!audio.length) {

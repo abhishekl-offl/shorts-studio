@@ -60,7 +60,27 @@ export async function mount(el) {
     h(
       'ol',
       { class: 'small', style: 'padding-left:18px;margin:8px 0 0;line-height:1.6' },
-      h('li', { text: 'Press "Open clip browser" above. A separate Chrome window opens. Its second tab is the Chrome page named Extensions. If you do not see that tab, type chrome://extensions in the address bar of that window.' }),
+      h('li', { text: 'Press "Open clip browser" above. A separate Chrome window opens, showing this page.' }),
+      h(
+        'li',
+        {},
+        'In that window, open Chrome\'s Extensions page: click the address bar, paste this address and press Return: ',
+        h('code', { text: 'chrome://extensions' }),
+        ' ',
+        h('button', {
+          class: 'btn small',
+          text: 'Copy address',
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText('chrome://extensions');
+              note.textContent = 'Copied. Paste it into the address bar of the clip browser.';
+            } catch {
+              note.textContent = 'Could not copy. Type chrome://extensions by hand.';
+            }
+          },
+        }),
+        ' (The menu bar also has it: Window, then Extensions.)',
+      ),
       h('li', { text: 'On that page, turn on "Developer mode". The switch is at the top right.' }),
       h(
         'li',
@@ -83,10 +103,9 @@ export async function mount(el) {
             },
           }),
           h('button', { class: 'btn small', text: 'Show folder in Finder', onclick: (e) => press(e.currentTarget, '/api/extension/reveal') }),
-          h('button', { class: 'btn small', text: 'Open the Extensions page', onclick: (e) => press(e.currentTarget, '/api/browser/extensions-page') }),
         ),
       ),
-      h('li', { text: 'This card then says "Clip saver: on". After that, log in to Instagram in that window yourself.' }),
+      h('li', { text: 'This card then says "Clip saver: on". Press "Open clip browser" again: Instagram opens in that window. Log in there yourself.' }),
     ),
   );
 

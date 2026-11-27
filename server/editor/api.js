@@ -68,11 +68,13 @@ export async function register(app) {
   app.get('/api/learned', () => loadLearned());
 
   // ---- export ----
-  app.post('/api/projects/:id/export', async (req, res, { params }) => {
+  // ?check=1 marks an export made only to look at the result (a test render): it is not recorded as the
+  // owner's final cut, so it teaches nothing.
+  app.post('/api/projects/:id/export', async (req, res, { params, query }) => {
     const project = loadProject(params.id);
     const job = await startExport(project, { name: params.id });
     job.done.then(() => {
-      if (job.state !== 'done') return;
+      if (job.state !== 'done' || query.check) return;
       snapshot(params.id, project, job.stamp);
       const baseline = loadBaseline(params.id);
       addJudgments(params.id, [{ type: 'export', file: path.basename(job.file), summary: baseline ? diffAgainstBaseline(baseline, project) : null }]);

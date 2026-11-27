@@ -59,6 +59,7 @@ export async function probe(file) {
     fps,
     hasVideo: !!v,
     hasAudio: !!a,
+    audioChannels: a ? Number(a.channels) || null : null,
     bytes: stat.size,
   };
   probeCache.set(file, { mtimeMs: stat.mtimeMs, info });

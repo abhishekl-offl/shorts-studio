@@ -39,13 +39,24 @@ export function loadLearned() {
 }
 
 export function rebuildLearned() {
-  const all = readJsonl(logFile());
+  const learned = summarise(readJsonl(logFile()));
+  writeJson(learnedFile(), learned);
+  return learned;
+}
+
+/** The whole judgment log reduced to what ranking and the next first cut need. Pure: no files touched. */
+export function summarise(all) {
   const undone = new Set();
   for (const e of all) {
     if (e.type === 'undo') undone.add(e.ref);
     else if (e.type === 'redo') undone.delete(e.ref);
   }
-  const events = all.filter((e) => e.type !== 'undo' && e.type !== 'redo' && !(e.jid && undone.has(e.jid)));
+  // Only the latest export of a project counts: exporting the same reel again must not count its sounds twice.
+  const lastExport = new Map();
+  all.forEach((e, i) => {
+    if (e.type === 'export') lastExport.set(e.project, i);
+  });
+  const events = all.filter((e, i) => e.type !== 'undo' && e.type !== 'redo' && !(e.jid && undone.has(e.jid)) && !(e.type === 'export' && lastExport.get(e.project) !== i));
   const sounds = {}; // file -> counts
   const when = {}; // tag -> file -> net count (picked +1, replaced or removed -1)
   const swaps = new Map(); // "from>to" -> n
@@ -89,7 +100,6 @@ export function rebuildLearned() {
     swaps: [...swaps].map(([k, n]) => ({ from: k.split('>')[0], to: k.split('>')[1], n })).sort((a, b) => b.n - a.n),
     levels: Object.fromEntries(Object.entries(finalLevels).map(([role, list]) => [role, { median_db: median(list), n: list.length }])),
   };
-  writeJson(learnedFile(), learned);
   return learned;
 }
 
