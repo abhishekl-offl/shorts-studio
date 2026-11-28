@@ -31,6 +31,8 @@ const { shortcodeFromUrl } = await import('../server/collector/instagram.js');
 const { Cdp } = await import('../tools/cdp.js');
 
 const realLibrary = mode === 'library' || mode === 'home'; // these two only look
+// Looking at the real library must not change it: no folder sync and no watermark checks writing to it.
+if (realLibrary) process.env.SS_NO_SYNC = '1';
 const cfg = { ...realCfg, localDir: tmp('local'), clipLibrary: realLibrary ? realCfg.clipLibrary : tmp('library') };
 const SAVER = `chrome-extension://${cfg.extensionId}`;
 const app = createApp({ port: cfg.port, extraOrigins: [SAVER] });
@@ -70,11 +72,28 @@ async function until(what, fn, ms = 20000, step = 200) {
 function testExtension() {
   const dir = tmp('extension');
   for (const f of fs.readdirSync(path.join(ROOT, 'extension'))) {
-    let text = fs.readFileSync(path.join(ROOT, 'extension', f), 'utf8');
-    if (f === 'manifest.json' || f === 'config.js') text = text.replaceAll(':4777', `:${cfg.port}`);
-    fs.writeFileSync(path.join(dir, f), text);
+    const from = path.join(ROOT, 'extension', f);
+    if (f === 'manifest.json' || f === 'config.js') fs.writeFileSync(path.join(dir, f), fs.readFileSync(from, 'utf8').replaceAll(':4777', `:${cfg.port}`));
+    else fs.copyFileSync(from, path.join(dir, f)); // the icons are pictures: copied as they are
   }
   return dir;
+}
+const EXT_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')).version;
+
+/**
+ * Press the clip saver's toolbar button (test only: the same message its background part sends on a click).
+ * The saver has no "tabs" permission, so it cannot pick a tab by address: the message goes to every tab, and only
+ * pages with the panel answer. Returns how many tabs answered.
+ */
+async function toolbar() {
+  const { targetInfos } = await cdp.send('Target.getTargets');
+  const worker = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`${SAVER}/`));
+  if (!worker) throw new Error('the clip saver background part is not running');
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
+  const expression = `chrome.tabs.query({}).then((tabs) => Promise.all(tabs.map((t) => new Promise((ok) => chrome.tabs.sendMessage(t.id, { type: 'toggle-panel' }, () => ok(chrome.runtime.lastError ? 0 : 1)))))).then((a) => a.reduce((n, x) => n + x, 0))`;
+  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+  await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+  return r.result?.value;
 }
 
 // ---------------------------------------------------------------- the hidden test Chrome
@@ -150,8 +169,15 @@ try {
   if (mode === 'dry') {
     await startHiddenChrome();
     const page = await openTab('https://example.com/');
-    await panelReady(page);
+    // not a video site: the clip saver stays out of the way (no panel drawn, S does nothing) until its button is pressed
+    await until('panel script in the page', async () => !!saverWorld(page), 15000);
+    await sleep(800);
+    check('on other sites nothing is drawn until the button is pressed', (await inPage(page, `!document.getElementById('shorts-studio-panel')`)) === true);
     await press(page, 's');
+    await sleep(300);
+    check('on other sites S does nothing', (await inPage(page, `!document.getElementById('shorts-studio-panel')`)) === true);
+    check('the toolbar button reaches the tab', (await toolbar()) >= 1);
+    await panelReady(page);
     await until('panel open', async () => (await debug(page)).open);
     await until('lookup finished', async () => (await debug(page)).clip?.status !== 'loading', 80000, 500);
     let d = await debug(page);
@@ -172,7 +198,8 @@ try {
     check('no panel on Shorts Studio’s own pages', (await inPage(home, `!document.getElementById('shorts-studio-panel')`)) === true && (await inPanel(home, 'typeof __ssDebug')) === 'undefined');
     check('the home page is marked by the clip saver', !!(await inPage(home, 'document.documentElement.dataset.clipSaver')), await inPage(home, 'document.documentElement.dataset.clipSaver'));
     const st = browserStatus();
-    check('the server has heard from the clip saver', !!st.extension.seen_at && st.extension.version === '0.1.0', `seen ${st.extension.seconds_ago}s ago, version ${st.extension.version}`);
+    check('the server has heard from the clip saver', !!st.extension.seen_at && st.extension.version === EXT_VERSION, `seen ${st.extension.seconds_ago}s ago, version ${st.extension.version}`);
+    check('it is not asked to reload (same version as the folder)', st.extension.needs_reload === false);
     log(`note: navigator.webdriver reported by this hidden test Chrome = ${st.extension.webdriver} (a hidden Chrome always says true; the "visible" mode checks a plain window)`);
     check('home card shows the clip saver as on', /Clip saver: on/.test(await inPage(home, `document.querySelector('#home-collector').innerText`)));
 
@@ -180,8 +207,9 @@ try {
     await new Promise((r) => app.server.close(r));
     app.server.closeAllConnections?.();
     const off = await openTab('https://example.com/?second');
-    await until('panel script in the page', async () => (await debug(off)) !== null, 15000);
-    await press(off, 's');
+    await until('panel script in the page', async () => !!saverWorld(off), 15000);
+    await sleep(500);
+    await toolbar(); // opens the panel in both example.com tabs; the second one is checked
     await until('panel open', async () => (await debug(off))?.open);
     await until('offline note', async () => /not running/.test((await debug(off)).clip?.note || ''), 15000).catch(() => {});
     d = await debug(off);

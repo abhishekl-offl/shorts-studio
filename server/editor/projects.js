@@ -82,3 +82,64 @@ export async function srcInfo(project) {
   }
   return out;
 }
+
+/** The tracks every project has, top to bottom on the timeline. */
+export function emptyTracks() {
+  return [
+    { id: 'video', type: 'video', name: 'Video', items: [] },
+    { id: 'reactions', type: 'overlay', name: 'Reactions', items: [] },
+    { id: 'graphics', type: 'graphics', name: 'Arrows', items: [] },
+    { id: 'text', type: 'text', name: 'Text', items: [] },
+    { id: 'voice', type: 'audio', role: 'voice', name: 'Voice', items: [] },
+    { id: 'music', type: 'audio', role: 'music', name: 'Music', items: [] },
+    { id: 'sfx', type: 'audio', role: 'sfx', name: 'Sound effects', items: [] },
+  ];
+}
+
+/** A free project id made from a name: "Dog fails" -> dog_fails, dog_fails_2, ... */
+export function freeProjectId(name) {
+  const base = String(name || 'reel').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'reel';
+  let id = base;
+  for (let n = 2; fs.existsSync(path.join(cfg.projectsDir, id)); n++) id = `${base}_${n}`;
+  return id;
+}
+
+/**
+ * Start a project with clips in order, each at full length. `clips` are clip library ids (ig_...) or media
+ * references (yt:..., clip:...). Returns the project. Throws an HttpError the page can show.
+ */
+export async function createProject({ id, name, format = 'ranking', channel = 'unreal', clips = [] }) {
+  if (!clips.length) throw new HttpError(400, 'Pick at least one clip.');
+  id = id || freeProjectId(name);
+  if (fs.existsSync(path.join(projectDir(id), 'project.json'))) throw new HttpError(409, `There is already a project called ${id}.`);
+  const library = readJson(path.join(cfg.clipLibrary, 'clips.json'), { clips: [] });
+  const byId = new Map((Array.isArray(library) ? library : library.clips || []).map((c) => [c.id, c]));
+  const tracks = emptyTracks();
+  const video = tracks[0].items;
+  let start = 0;
+  for (const [i, ref] of clips.entries()) {
+    const clip = byId.get(ref);
+    const src = clip ? `clip:${clip.file}` : ref;
+    const file = resolveSrc(src);
+    if (!fs.existsSync(file)) throw new HttpError(404, `${ref} is not in the clip library.`);
+    const info = await probe(file);
+    if (!info.hasVideo) throw new HttpError(400, `${ref} has no picture.`);
+    const wide = info.width / info.height > (1080 / 1920) * 1.25; // landscape or square: show all of it rather than crop
+    video.push({
+      id: `v${i + 1}`,
+      type: 'clip',
+      src,
+      in: 0,
+      out: Math.round(info.duration * 1000) / 1000,
+      start: Math.round(start * 1000) / 1000,
+      gain_db: 0,
+      ...(wide ? { fit: 'contain' } : {}),
+      label: clip ? `${i + 1}. ${clip.category}${clip.source?.username ? ` @${clip.source.username}` : ''}` : `Clip ${i + 1}`,
+      ...(clip ? { clip_id: clip.id } : {}),
+    });
+    start += info.duration;
+  }
+  const project = { version: 1, id, name: name || id, format, channel, width: 1080, height: 1920, fps: 30, brief: {}, tracks };
+  saveProject(id, project);
+  return project;
+}

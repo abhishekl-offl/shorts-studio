@@ -1,14 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Shorts Studio clip saver",
-  "version": "0.1.0",
-  "description": "Adds the Save clip panel to pages in the clip browser. It talks only to Shorts Studio on this computer.",
+  "version": "0.2.0",
+  "description": "Save a video you are watching into your Shorts Studio clip library. It talks only to Shorts Studio on this computer.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzh8JtX8bZnHT+ifvHJVsOGgqPAKy31wldUSADrRatvZTvHI9WaVZ/RRiKRzoTmPOjRQJPXCLNNyri3d64AX6dmshYu1TGXYvzBxeTlbO4jYvDJt9+fB5w/GXbviZ5mGK5ve/ZisETq9s7cRhsaNZqHBHNjD0Zeu3POFjIk5s3hYIQe8DEou6kQ8fG2Gbmw1WWRxbn0RAGtcIFitUhpaIQ7kpeHdTM9Qzv4W2qPGiG3D4ulHk5Pl1iUq3ABTBZasVFLJEribisWeKO5uSK6F33xexYUiLyKycqU64PCJSobyRuH8qwMFc7UkccgQvQOXpNakdJrA7xBYs3JHgt27ldwIDAQAB",
   "minimum_chrome_version": "111",
   "host_permissions": ["http://127.0.0.1:4777/*"],
   "background": {
     "service_worker": "background.js"
   },
+  "action": {
+    "default_title": "Save clip (Shorts Studio)",
+    "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" }
+  },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],

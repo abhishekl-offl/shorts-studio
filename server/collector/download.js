@@ -51,6 +51,11 @@ export class DownloadQueue extends EventEmitter {
     return this.jobs.map((j) => this.#public(j));
   }
 
+  /** Ids of clips still on their way (the folder sync leaves their files alone). */
+  activeIds() {
+    return this.jobs.filter((j) => j.state === 'waiting' || j.state === 'downloading').map((j) => j.id);
+  }
+
   #public(j) {
     return { job: j.job, id: j.id, title: j.title, state: j.state, error: j.error, added_at: j.added_at };
   }
@@ -134,6 +139,9 @@ export class DownloadQueue extends EventEmitter {
       file: rel,
       thumb: fs.existsSync(thumb) ? thumbRel : null,
       media: { duration: info.duration || null, width: info.width, height: info.height, fps: info.fps ? Math.round(info.fps * 100) / 100 : null, has_audio: info.hasAudio, bytes: info.bytes },
+      file_mtime_ms: fs.statSync(file).mtimeMs,
+      watermark: { status: 'unchecked', items: [], by: 'auto' },
     });
+    this.emit('saved', job.id); // the watermark check picks it up
   }
 }

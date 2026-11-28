@@ -1,0 +1,5 @@
+{
+ "note": "Each channel's own mark (watermark) on its videos: the logo and the name as written in the banner. Placement and size come from layout.json \"watermark\".",
+ "unreal": { "name": "Unreal Shorts", "full_name": "Unreal Shorts TV", "mark": "/editor/brand/unreal_mark.png", "style": "unreal" },
+ "oops": { "name": "Oops Diary", "full_name": "Oops Diary", "mark": "/editor/brand/oops_mark.png", "style": "oops" }
+}

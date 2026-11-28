@@ -5,7 +5,7 @@
 //   app.commit(label, judge)   finish it (undo step, save, judgments); judge(before, after) -> events
 import { clamp, dur, editVideo, end, findItem, quantize, snapPoints, snapTime, totalDuration, trimEdge, videoTrack } from './model.js';
 
-const ROW_H = { video: 70, text: 32, audio: 44 }; // height of one lane
+const ROW_H = { video: 70, overlay: 46, graphics: 30, text: 32, audio: 44 }; // height of one lane
 
 /** Items that overlap in time get their own lane, so none hides under another. Returns {lane by id, count}. */
 function lanesOf(items) {
@@ -102,10 +102,10 @@ export class Timeline {
         const head = document.createElement('div');
         head.className = 'tl-head';
         head.innerHTML = `<span>${escapeHtml(t.name)}</span>`;
-        if (t.type !== 'text') {
+        if (t.type !== 'text' && t.type !== 'graphics') {
           const b = document.createElement('button');
           b.className = 'btn small tl-mute';
-          b.title = t.type === 'video' ? 'Turn the clips\' own sound on or off' : 'Turn this track on or off';
+          b.title = t.type === 'video' ? 'Turn the clips\' own sound on or off' : t.type === 'overlay' ? 'Turn the sound of every reaction on this row on or off' : 'Turn this track on or off';
           b.onclick = () => this.app.toggleMute(t.id);
           head.appendChild(b);
         }
@@ -159,6 +159,11 @@ export class Timeline {
   }
 
   labelOf(it, track) {
+    if (it.type === 'reaction') {
+      const r = this.app.reaction(it.reaction);
+      return `${it.place === 'after' ? 'After: ' : ''}${r?.name || it.reaction}${it.kind === 'clip' && !it.sound ? '  (sound off)' : ''}`;
+    }
+    if (it.type === 'arrow') return 'Arrow';
     if (it.type === 'clip') return `${it.label || it.src.split('/').pop()}  ${dur(it).toFixed(1)} s`;
     if (it.type === 'freeze') return `Hold  ${dur(it).toFixed(1)} s`;
     if (it.type === 'card' || it.type === 'text') return it.text || '';
@@ -170,6 +175,22 @@ export class Timeline {
   /** The picture inside an item: stills for video, a waveform for sound. Redrawn only when it would change. */
   fill(el, it, track, w) {
     const box = el.querySelector('.tl-fill');
+    if (it.type === 'reaction') {
+      // its still, repeated along it
+      const n = clamp(Math.round(w / 60), 1, 8);
+      const sig = `${it.still}|${n}`;
+      if (box.dataset.sig === sig) return;
+      box.dataset.sig = sig;
+      box.innerHTML = '';
+      for (let k = 0; k < n; k++) {
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.draggable = false;
+        img.src = `/file?p=${encodeURIComponent(it.still)}`;
+        box.appendChild(img);
+      }
+      return;
+    }
     if (it.type === 'clip' || it.type === 'freeze') {
       if (this.drag?.started) return; // stills are refreshed when the drag ends
       const n = clamp(Math.round(w / 44), 1, 14);
@@ -267,6 +288,7 @@ export class Timeline {
       end0: end(item),
       grab: this.timeAt(e.clientX) - item.start,
       points: snapPoints(project, id).concat(this.app.time()),
+      pairStart0: item.pair ? findItem(project, item.pair)?.item.start ?? null : null, // a reaction's own paired sound moves with it
     };
   }
 
@@ -327,6 +349,10 @@ export class Timeline {
           s = Math.abs(a - s) <= Math.abs(b - s) ? a : b;
         }
         item.start = Math.max(0, Math.round(s * 1000) / 1000);
+        if (d.pairStart0 != null) {
+          const pair = findItem(p, item.pair);
+          if (pair) pair.item.start = Math.max(0, Math.round((d.pairStart0 + item.start - d.start0) * 1000) / 1000);
+        }
       });
     }
   }
@@ -351,10 +377,14 @@ function judge(d, before, after) {
   if (d.kind === 'trim') {
     if (a.item.type === 'clip') return [{ type: 'clip_trim', src: a.item.src, before: [b.item.in, b.item.out], after: [a.item.in, a.item.out] }];
     if (a.item.type === 'audio') return [{ type: 'cut', role, sound: a.item.sound || null, src: a.item.sound ? undefined : a.item.src, in: a.item.in, out: a.item.out }];
+    if (a.item.type === 'reaction') return [{ type: 'reaction_time', reaction: a.item.reaction, place: a.item.place, in: a.item.in, dur: a.item.dur }];
     return [{ type: 'length', kind: a.item.type, before: b.item.dur, after: a.item.dur }];
   }
   if (d.isVideo) {
     return a.index === b.index ? [] : [{ type: 'reorder', from: b.index, to: a.index, label: a.item.label || null }];
+  }
+  if (a.item.type === 'reaction' && Math.abs(a.item.start - b.item.start) > 0.02) {
+    return [{ type: 'reaction_time', reaction: a.item.reaction, place: a.item.place, delta: Math.round((a.item.start - b.item.start) * 1000) / 1000 }];
   }
   if (a.item.type === 'audio' && Math.abs(a.item.start - b.item.start) > 0.02) {
     return [{ type: 'move', role, sound: a.item.sound || null, delta: Math.round((a.item.start - b.item.start) * 1000) / 1000 }];

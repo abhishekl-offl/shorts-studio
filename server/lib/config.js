@@ -15,6 +15,7 @@ const defaults = {
   chrome: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   sfxLibrary: path.join(YT, 'sfx_library'), // read only: the owner's scores and tags live there
   clipLibrary: path.join(YT, 'clip_library'), // downloaded clips: clips.json, media/, thumbs/, trash/
+  reactionLibrary: path.join(YT, 'reaction_library'), // read only: reaction clips and meme images, the owner's scores and tags
   dataDir: path.join(ROOT, 'data'), // small state that is committed: categories, sound cuts, judgments
   projectsDir: path.join(ROOT, 'projects'),
   exportsDir: path.join(ROOT, 'exports'),
@@ -37,11 +38,12 @@ export const cfg = load();
 
 // Media in a project is named by a short prefix instead of a full path, so projects stay portable and
 // carry no user folder names:  yt:<path inside the channel folder>   sfx:<file in sfx_library/sounds>
-// clip:<path inside clip_library>   proj:<path inside projects/>
+// clip:<path inside clip_library>   rx:<path inside reaction_library>   proj:<path inside projects/>
 const PREFIX = {
   yt: () => YT,
   sfx: () => path.join(cfg.sfxLibrary, 'sounds'),
   clip: () => cfg.clipLibrary,
+  rx: () => cfg.reactionLibrary,
   proj: () => cfg.projectsDir,
 };
 
@@ -58,7 +60,7 @@ export function resolveSrc(src) {
 
 /** The reverse: the shortest reference for an absolute path, or null if it is outside every known folder. */
 export function toSrc(abs) {
-  const order = ['sfx', 'clip', 'proj', 'yt'];
+  const order = ['sfx', 'rx', 'clip', 'proj', 'yt'];
   for (const k of order) {
     const root = PREFIX[k]();
     if (abs.startsWith(root + path.sep)) return `${k}:${path.relative(root, abs).split(path.sep).join('/')}`;

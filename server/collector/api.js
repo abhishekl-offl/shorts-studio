@@ -10,9 +10,19 @@ import { ClipBrowser } from './browser.js';
 import { DownloadQueue } from './download.js';
 import { MediaStore, permalink, shortcodeFromUrl } from './instagram.js';
 import { cleanScore, cleanTags, clipId, Library } from './library.js';
+import { FolderSync, MarkQueue } from './sync.js';
 import { resolveLink } from './ytdlp.js';
 
 const EXTENSION_DIR = path.join(ROOT, 'extension');
+
+/** "0.2.0" vs "0.10.1": negative when a is older. */
+export function compareVersions(a, b) {
+  const pa = String(a || '0').split('.').map(Number);
+  const pb = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+const folderVersion = () => readJson(path.join(EXTENSION_DIR, 'manifest.json'), {}).version || null;
 
 /** Everything the collector keeps in memory. Filled by register(); exported so tests and scripts can read it. */
 export const collector = {
@@ -21,8 +31,10 @@ export const collector = {
   library: null,
   queue: null,
   browser: null,
+  marks: null, // watermark checks, one at a time
+  sync: null, // keeps the library in step with its media/ folder
   // what we have heard from the clip saver extension since this server started
-  ext: { seen_at: null, version: null, webdriver: null },
+  ext: { seen_at: null, version: null, webdriver: null, install: null, where: null },
   // the last time a Shorts Studio home page reported in, from whatever browser it was open in
   homePage: null,
   // page data handed over by the extension: how many pieces, how many posts found in them, by where they came from
@@ -183,14 +195,37 @@ export async function onPanel(msg) {
   }
 }
 
-/** Remember that the clip saver spoke to us, and what it said about its browser. */
+/**
+ * Remember that the clip saver spoke to us, and what it said about its browser.
+ * Each Chrome profile the saver is added to has its own install id (made by the saver itself). The first time an
+ * id is heard: if the separate clip browser window is not running, it is his own Chrome; if that window was started
+ * a moment ago, it is the window's. Otherwise we cannot tell.
+ */
 function noteSaver(msg) {
   const e = collector.ext;
-  e.seen_at = Date.now();
+  const now = Date.now();
+  e.seen_at = now;
   if (msg.type !== 'hello') return;
   if (msg.version) e.version = String(msg.version).slice(0, 20);
   if (typeof msg.webdriver === 'boolean') e.webdriver = msg.webdriver; // false in a normal window: the page does not see automation
-  if (!fs.existsSync(saverFile())) writeJson(saverFile(), { first_seen_at: new Date().toISOString(), version: e.version });
+  const saved = readJson(saverFile(), null) || { first_seen_at: new Date(now).toISOString(), version: e.version };
+  saved.version = e.version || saved.version;
+  const install = typeof msg.install === 'string' && /^[a-z0-9]{8,40}$/i.test(msg.install) ? msg.install : null;
+  if (install) {
+    saved.installs ||= {};
+    let rec = saved.installs[install];
+    if (!rec) {
+      const windowOpen = collector.browser.running() != null;
+      const justStarted = collector.browser.launchedAt != null && now - collector.browser.launchedAt < 90000;
+      const where = !windowOpen ? 'own' : justStarted && !Object.values(saved.installs).some((r) => r.where === 'separate') ? 'separate' : null;
+      rec = saved.installs[install] = { where, first_seen_at: new Date(now).toISOString() };
+    }
+    rec.last_seen_at = new Date(now).toISOString();
+    rec.version = e.version;
+    e.install = install;
+    e.where = rec.where;
+    writeJson(saverFile(), saved);
+  } else if (!fs.existsSync(saverFile())) writeJson(saverFile(), saved);
 }
 
 /** Is the clip browser open, and has the clip saver in it been heard from? */
@@ -199,6 +234,9 @@ export function browserStatus() {
   const b = browser.status();
   const now = Date.now();
   const open = b.state === 'open';
+  const saved = readJson(saverFile(), null);
+  const installs = Object.values(saved?.installs || {});
+  const latest = folderVersion();
   return {
     state: b.state,
     launched_at: b.launched_at,
@@ -206,14 +244,21 @@ export function browserStatus() {
       id: cfg.extensionId,
       dir: EXTENSION_DIR,
       version: ext.version,
-      added_before: fs.existsSync(saverFile()), // it has checked in at least once, ever
+      folder_version: latest,
+      // the saver in a browser is older than the one in the folder: it needs a reload on chrome://extensions
+      needs_reload: !!(ext.version && latest && compareVersions(ext.version, latest) < 0),
+      added_before: !!saved, // it has checked in at least once, ever
       seen_at: ext.seen_at ? new Date(ext.seen_at).toISOString() : null,
       seconds_ago: ext.seen_at ? Math.round((now - ext.seen_at) / 1000) : null,
-      // heard from in the last 45 seconds (a Shorts Studio page in the clip browser says hello every 30)
-      connected: open && ext.seen_at != null && now - ext.seen_at < 45000,
+      // heard from in the last 45 seconds (a Shorts Studio page with the saver says hello every 30)
+      connected: ext.seen_at != null && now - ext.seen_at < 45000,
       // heard from since this window was started (or, for a window that was already open, since the server started)
       seen_this_session: open && ext.seen_at != null && (browser.launchedAt == null || ext.seen_at >= browser.launchedAt),
       webdriver: ext.webdriver,
+      // which browser it was last heard from: 'own' (his usual Chrome), 'separate' (the clip browser window) or null
+      where: ext.where,
+      in_own_chrome: installs.some((r) => r.where === 'own'),
+      in_window: installs.some((r) => r.where === 'separate'),
     },
     home_page: collector.homePage,
   };
@@ -231,7 +276,19 @@ export async function register(app, cfg) {
   const saverOrigin = `chrome-extension://${cfg.extensionId}`;
   const home = `http://127.0.0.1:${cfg.port}/`;
 
-  const clipOut = (c) => ({ ...c, media_url: `/clips/${c.file}`, thumb_url: c.thumb ? `/clips/${c.thumb}` : null });
+  // watermark checks and the media/ folder (tests that only need the message route can turn these off)
+  collector.marks = new MarkQueue({ library: collector.library, dir: cfg.clipLibrary });
+  collector.sync = new FolderSync({ library: collector.library, dir: cfg.clipLibrary, busy: () => new Set(collector.queue.activeIds()), marks: collector.marks });
+  collector.queue.on('saved', (id) => collector.marks.add(id));
+  if (!process.env.SS_NO_SYNC) {
+    collector.library.ensureDirs();
+    collector.sync.start();
+    collector.marks.addAllDue();
+  }
+
+  // a file name may hold spaces or #: each part of the path is encoded for the address
+  const url = (rel) => `/clips/${String(rel).split('/').map(encodeURIComponent).join('/')}`;
+  const clipOut = (c) => ({ ...c, media_url: url(c.file), thumb_url: c.thumb ? url(c.thumb) : null });
 
   // ---- the clip saver extension
   app.post('/api/ext', async (req, res, ctx) => {
@@ -261,8 +318,13 @@ export async function register(app, cfg) {
       if (!changes.score) throw new HttpError(400, `Score must be 1 to ${cats.score_max || 10}.`);
     }
     if ('note' in body) changes.note = body.note;
-    const clip = collector.library.patch(ctx.params.id, changes);
-    if (!clip) throw new HttpError(404, 'No such clip.');
+    if ('watermark' in body && !['yes', 'no', 'auto'].includes(body.watermark)) throw new HttpError(400, 'Watermark must be yes, no or auto.');
+    if (!collector.library.get(ctx.params.id)) throw new HttpError(404, 'No such clip.');
+    let clip = Object.keys(changes).length ? collector.library.patch(ctx.params.id, changes) : collector.library.get(ctx.params.id);
+    if ('watermark' in body) {
+      clip = collector.library.setWatermarkByOwner(ctx.params.id, body.watermark);
+      if (body.watermark === 'auto' && clip.watermark.status === 'unchecked') collector.marks.add(clip.id, { front: true });
+    }
     return { clip: clipOut(clip) };
   });
 
@@ -270,6 +332,37 @@ export async function register(app, cfg) {
     const clip = collector.library.trash(ctx.params.id);
     if (!clip) throw new HttpError(404, 'No such clip.');
     return { ok: true };
+  });
+
+  // run the watermark check again now (also when he has given his own answer: the result is kept beside it)
+  app.post('/api/clips/:id/check', (req, res, ctx) => {
+    const clip = collector.library.get(ctx.params.id);
+    if (!clip) throw new HttpError(404, 'No such clip.');
+    if (clip.missing) throw new HttpError(409, 'The file for this clip is missing.');
+    collector.marks.add(clip.id, { front: true, force: true });
+    return { ok: true, checks: collector.marks.status() };
+  });
+
+  // the folder and how the library is doing
+  app.post('/api/library/open-folder', () => {
+    const dir = path.join(cfg.clipLibrary, 'media');
+    fs.mkdirSync(dir, { recursive: true });
+    spawn('open', [dir], { stdio: 'ignore' }).unref();
+    return { ok: true, dir };
+  });
+  app.post('/api/library/rescan', async () => {
+    await collector.sync.scan();
+    return { ok: true };
+  });
+  app.get('/api/library/status', () => {
+    const all = collector.library.all();
+    return {
+      clips: all.length,
+      needs_details: all.filter((c) => c.needs_details).length,
+      missing: all.filter((c) => c.missing).length,
+      checks: collector.marks.status(),
+      folder: path.join(cfg.clipLibrary, 'media'),
+    };
   });
 
   app.post('/api/save', async (req, res, ctx) => saveClips(await ctx.json()));

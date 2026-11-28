@@ -6,7 +6,7 @@ import { createApp } from './lib/http.js';
 
 const app = createApp({ port: cfg.port, extraOrigins: [`chrome-extension://${cfg.extensionId}`] });
 
-for (const mod of ['./collector/api.js', './editor/api.js']) {
+for (const mod of ['./collector/api.js', './editor/api.js', './qc/api.js']) {
   let m;
   try {
     m = await import(mod);

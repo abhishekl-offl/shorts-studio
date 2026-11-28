@@ -18,6 +18,8 @@ The owner does not read code. Show results (the page, screenshots, an MP4), use 
 | Code | this repo | `server/` (Node, ESM), `web/` (plain JS modules) |
 | Clip library | `../clip_library/` | `clips.json` (the index: id, category, tags, score, source, media facts), `media/`, `thumbs/`, `trash/` |
 | Sound library | `../sfx_library/` | **Read only.** His scores and `when` tags live there and are frozen. Never write to it |
+| Reaction library | `../reaction_library/` | **Read only.** His reaction clips and meme images, scores and tags (`reactions.json`) |
+| Layout and channel marks | `data/layout.json`, `data/channels.json`, `web/editor/brand/` | Where things go on the frame; each channel's logo and name |
 | Taste data | `data/taste/` | `sound_cuts.json` (saved cuts), `judgments.jsonl` (every judgment, append only), `learned.json` (summary, rebuilt) |
 | Categories | `data/categories.json` | At most 20. One per clip: the first that fits, top to bottom |
 | Projects | `projects/<id>/` | `project.json` (working cut), `baseline.json` (first cut as handed over), `history/` (copy per export). Not committed |
@@ -35,7 +37,11 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 5. **Pick sounds by his rule:** read all of a sound's `when` tags together as one description of the moment; among sounds that fit, a higher `score` wins more often; never pick a sound with no `when` tags. Then apply what was learned: prefer sounds he swapped in for that kind of moment, avoid ones he swapped out or deleted, use `level_db` when a sound has one.
 6. **Every sound gets a `slot`:** `when` (tags from the library's own vocabulary that describe this moment), `moment` (one plain sentence he will read), `alts` (3 to 5 runners-up in order, each with a short plain `why`), `picked_by: "claude"`. The editor shows `alts` first when he clicks the sound.
 7. **Cuts:** a sound with a saved cut is always used with that cut. Otherwise start a sound effect at its `lead` (`warmLeads()` in `server/editor/sounds.js`), so its attack lands on the frame it is placed at.
+7a. **Reactions, lightly** (owner, 28 Nov 2026: the ranking and the narration carry the video; reactions are seasoning). Read `../reaction_library/README.md`. Use `pickReactions` in `web/editor/rank.js` with tags from the reaction library's own vocabulary that describe the moment (read all of an item's tags together; never removed or untagged items; `place` must allow the slot; then score). At most one reaction per fail clip, not on every clip, and a full-screen AFTER punchline about once per video. OVER: the see-through `alpha` copy for green-screen clips, started at its `lead` (some start empty; `warmReactionLeads()` in `server/editor/reactions.js`), in a corner box from `data/layout.json`. Its own sound follows his `audio` setting (keep, mute, either). A picture, or a clip with its sound off, gets a paired sound effect (`pickPairSound`, item with `pair_of`, the reaction's `pair`). Give every reaction a `slot` like sounds: `when`, `moment`, `alts` (`{reaction, why}`), `picked_by`. Worked example: `tools/build_reaction_demo.js`.
+7b. **Arrows**: an item on the Arrows track with `keys` (tip position and angle per moment). Point it at the person in the build-up, then follow them: `trackArrow` in `server/editor/track.js` (or the editor's Follow this person). Check the result on a frame sheet; drag the tip to correct.
+7c. **Channel mark**: `project.channel` ("unreal" or "oops") draws that channel's logo and name (data/channels.json) where `data/layout.json` "watermark" says. `watermark: false` turns it off.
 8. `node cli.js baseline <id>` if you revised the cut after first opening it, so the baseline is what he was actually handed. Then give him `http://127.0.0.1:4777/editor/?p=<id>`.
+8a. **Check it**: after a test render (`node cli.js export <id> --check`), run the measured checks (`POST /api/qc/check`, or the Check button after an export), then look at frames yourself and judge retention with the rubric in `research/shorts_layout_2026-11-28/retention_rubric.md`: hook in the first second, payoff, pacing, clarity, originality (ranking, narration, reactions, arrows). Tell him what you would fix and what you expect, plainly.
 9. **Export only on his word:** `node cli.js export <id>` (server running), or he presses Export. Afterwards read the `export` judgment: it lists what he kept, swapped, removed, added, muted, re-cut and moved (moved against the picture, not sounds that rode along with their clip). For a render that is only your own check, use `node cli.js export <id> --check`: it records nothing, so your tests are never mistaken for his choices.
 
 ## Project file
@@ -52,7 +58,11 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
     { id: "music", type: "audio", role: "music", items: [ audio ] },
     { id: "sfx",   type: "audio", role: "sfx",   items: [ audio ] } ] }
 
-audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fade_out?, fit_video?, max_out?, anchor?, slot?, caption? }
+audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fade_out?, fit_video?, max_out?, anchor?, pair_of?, slot?, caption? }
+reaction = { id, type: "reaction", reaction, kind: "clip"|"image", src, alpha?, still, mw, mh, media_dur?, media_has_audio?,
+             start, in, dur, place: "over"|"after", box?: {x,y,w,h}, sound, gain_db, pair?, slot }
+             (place "over": on the track of type "overlay"; place "after": an item in the video track, shown full screen)
+arrow = { id, type: "arrow", start, dur, size?, keys: [{ t, x, y, angle }] }   (on the track of type "graphics")
 ```
 - The video track is packed end to end: write each item's `start` as the end of the item before it (the first is 0). Nothing repacks a file written by hand; the editor recomputes `start` only when he changes the video track. Everything else is placed freely by `start`.
 - Footage always plays at normal speed. To give the voice more time, hold a frame (`freeze`).
@@ -64,6 +74,8 @@ audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fad
 
 ## How the pieces fit
 - Collector: `extension/panel.js` (the Save clip panel, in the extension's own script world) and `extension/capture.js` (reads copies of the answers Instagram's page gets to its own data requests) hand everything to `extension/background.js`, which posts to `POST /api/ext`. The server reads post data with `server/collector/instagram.js`, downloads the chosen file (`download.js`, plain fetch, no cookies; `ytdlp.js` for other sites) and writes `clip_library/clips.json` (`library.js`). `server/collector/browser.js` only starts Chrome with the profile folder and the start pages.
+- Reactions: `server/editor/reactions.js` reads `../reaction_library/reactions.json` (read only; media as `rx:` references). The player shows them as video and image elements (`syncReactions` in `web/editor/preview.js`); the export overlays them with ffmpeg (`libvpx-vp9` decoder for the see-through WebM, a white frame round boxed ones, a blurred copy behind a full-screen one).
+- Arrows, text and the channel mark are drawn by `drawOverlays` (`web/editor/overlays.js`), so they look the same in the editor and the export. `data/layout.json` holds the frame layout (safe zones, clip area, title, rank, label, arrow, mark, reaction box); `/api/layout` serves it with `data/channels.json`.
 - `web/editor/model.js`, `rank.js` and `overlays.js` are shared by the page and the server. The preview and the export draw text with the same `drawOverlays()`, so the export matches the preview: during an export a hidden Chrome opens `web/editor/render.html` and posts the text layer frame by frame to ffmpeg (`server/editor/export.js`).
 - Edits go through `beginEdit / draft / commit` in `web/editor/main.js`: one undo step, one save, and the judgments for that edit. An undo takes its judgments back.
 - "Keep sounds with clips" (`editVideo`, anchors in `model.js`): when a clip is trimmed, moved or removed, the sounds, words and voice on it follow.

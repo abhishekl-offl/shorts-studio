@@ -13,6 +13,16 @@ body.editor-page { display: flex; flex-direction: column; height: 100vh; overflo
 #stage .video-layer, #stage canvas.overlay { position: absolute; inset: 0; }
 #stage video { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; }
 #stage canvas.overlay { width: 100%; height: 100%; pointer-events: none; }
+#stage .reaction-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#stage .rx { position: absolute; object-fit: fill; max-width: none; }
+#stage .rx-bg { filter: blur(36px) brightness(0.55); }
+#stage .rx-over.boxed { box-shadow: 0 0 0 6px #fff; } /* the same white frame the export draws */
+/* handles for moving and resizing what is selected on the picture (drawn at 1080 x 1920, scaled with the stage) */
+#stage .edit-layer { position: absolute; inset: 0; pointer-events: none; }
+#stage .edit-layer .ebox { position: absolute; border: calc(2px * var(--inv, 1)) dashed var(--accent); pointer-events: auto; cursor: move; }
+#stage .edit-layer .ebox .grip { position: absolute; right: calc(-8px * var(--inv, 1)); bottom: calc(-8px * var(--inv, 1)); width: calc(16px * var(--inv, 1)); height: calc(16px * var(--inv, 1)); border-radius: 50%; background: var(--accent); cursor: nwse-resize; }
+#stage .edit-layer .etip { position: absolute; width: calc(22px * var(--inv, 1)); height: calc(22px * var(--inv, 1)); transform: translate(-50%, -50%); border-radius: 50%; border: calc(2.5px * var(--inv, 1)) solid var(--accent); pointer-events: auto; cursor: move; background: rgba(0, 229, 255, 0.2); }
+#stage .edit-layer .eturn { position: absolute; width: calc(16px * var(--inv, 1)); height: calc(16px * var(--inv, 1)); transform: translate(-50%, -50%); border-radius: 50%; background: var(--accent2); pointer-events: auto; cursor: grab; }
 
 .ed-side { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(330px, 420px) minmax(300px, 1fr); border-left: 1px solid var(--line); background: var(--panel); }
 .ed-side > div { overflow-y: auto; padding: 14px; min-height: 0; }
@@ -71,6 +81,9 @@ body.editor-page { display: flex; flex-direction: column; height: 100vh; overflo
 .tl-item.k-freeze .tl-fill img { opacity: 0.35; }
 .tl-item.k-card { background: #40304a; }
 .tl-item.k-text { background: #6a5416; }
+.tl-item.k-reaction { background: #3d2a6e; }
+.tl-item.k-reaction .tl-fill img { flex: none; width: auto; min-width: 0; height: 100%; opacity: 0.7; }
+.tl-item.k-arrow { background: #8a1c1c; }
 .tl-item.r-voice { background: #1c5040; }
 .tl-item.r-music { background: #1c3f66; }
 .tl-item.r-sfx { background: #6a2456; }
@@ -85,3 +98,10 @@ body.editor-page { display: flex; flex-direction: column; height: 100vh; overflo
 .modal-box pre { white-space: pre-wrap; color: var(--bad); }
 .bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin: 14px 0 8px; }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+
+/* reactions in the side panel */
+.rxrow { display: flex; gap: 8px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
+.rxstill { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; flex: none; }
+.rxstill.big { width: 128px; height: 72px; }
+.rxhead { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 4px; }
+.badge.green { color: #3ddc84; border-color: rgba(61, 220, 132, 0.4); }

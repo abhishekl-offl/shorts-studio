@@ -10,7 +10,7 @@
      A run of identical frames is sent once with a count. -->
 <script type="module">
 import { totalDuration } from './model.js';
-import { drawOverlays, loadFonts, overlayKey } from './overlays.js';
+import { drawOverlays, loadAssets, overlayKey } from './overlays.js';
 
 const job = new URLSearchParams(location.search).get('job') || '';
 // The job goes into the address of every request below, so take nothing but a plain job id. Without this,
@@ -20,7 +20,7 @@ const base = `/api/exports/${job}`;
 
 async function main() {
   const { project } = await (await fetch(`${base}/project`)).json();
-  await loadFonts();
+  await loadAssets(); // fonts, the layout and the channel marks
   const canvas = new OffscreenCanvas(project.width, project.height);
   const g = canvas.getContext('2d');
   const frames = Math.round(totalDuration(project) * project.fps);

@@ -26,11 +26,30 @@
   </form>
   <p id="paste-msg" class="muted small"></p>
 
+  <div id="needs" class="card banner row wrap" hidden>
+    <span id="needs-text"></span>
+    <span class="spacer"></span>
+    <button id="needs-go" class="btn primary" type="button">Add details</button>
+  </div>
+
+  <div id="tools" class="row wrap">
+    <button id="select" class="btn" type="button" title="Tick clips in the order you want them, then make a reel from them">Select clips to make a reel</button>
+    <button id="open-folder" class="btn" type="button" title="Open the folder that holds the clip files. Drop a video in there and it shows up here.">Open the clip folder</button>
+    <span id="checks" class="muted small"></span>
+  </div>
+
   <div id="filters" class="row wrap">
     <select id="f-cat" class="input" aria-label="Category"></select>
     <select id="f-tag" class="input" aria-label="Tag"></select>
     <select id="f-min" class="input" aria-label="Lowest score"></select>
-    <input id="f-q" class="input" type="search" placeholder="Search account, tags, caption, note" aria-label="Search">
+    <select id="f-mark" class="input" aria-label="Watermark">
+      <option value="">Any watermark state</option>
+      <option value="none">No watermark</option>
+      <option value="found">Has a watermark</option>
+      <option value="unsure">Maybe a watermark</option>
+      <option value="unchecked">Not checked yet</option>
+    </select>
+    <input id="f-q" class="input" type="search" placeholder="Search id, account, tags, caption, note" aria-label="Search">
     <select id="f-sort" class="input" aria-label="Order">
       <option value="new">Newest first</option>
       <option value="score">Highest score first</option>
@@ -42,6 +61,15 @@
   <div id="grid"></div>
   <p id="empty" class="muted" hidden></p>
 </main>
+
+<div id="pickbar" class="row wrap" hidden>
+  <span id="pick-text"></span>
+  <span class="spacer"></span>
+  <button id="pick-make" class="btn primary" type="button">Make a reel</button>
+  <button id="pick-clear" class="btn" type="button">Clear</button>
+  <button id="pick-done" class="btn ghost" type="button">Stop selecting</button>
+</div>
+
 <div id="modal" class="modal" hidden></div>
 <script type="module" src="/library/library.js"></script>
 </body>

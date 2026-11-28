@@ -2,7 +2,7 @@
 // With nothing selected it shows the whole sound library, to add a sound at the playhead.
 import { dur, editVideo, end, findItem, fitMusic, retimeCaption } from './model.js';
 import { TEXT_STYLES } from './overlays.js';
-import { rankAlternatives } from './rank.js';
+import { rankAlternatives, rankReactions } from './rank.js';
 import { drawWave } from './timeline.js';
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -17,6 +17,9 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 const sec = (v) => `${v.toFixed(2)} s`;
 const TIER_TITLE = { next: 'Next best', fits: 'Also fits this moment', other: 'Other sounds', untagged: 'Not tagged by you yet' };
+const RX_TIER_TITLE = { next: 'Next best', fits: 'Also fits this moment', other: 'Other reactions' };
+const SOUND_BADGE = { sound: 'Sound', quiet: 'Quiet sound', mute: 'No sound' };
+const fileUrl = (src) => `/file?p=${encodeURIComponent(src)}`;
 
 export class Inspector {
   /** root: settings of the selected item. listRoot: the sound list beside it (swap list or whole library). */
@@ -39,7 +42,9 @@ export class Inspector {
     const found = selected ? findItem(project, selected) : null;
     this.root.innerHTML = '';
     this.listRoot.innerHTML = '';
-    this.listRoot.append(found?.item.type === 'audio' && found.item.sound ? this.alternatives(found.item, found.track) : this.library());
+    this.listRoot.append(
+      found?.item.type === 'audio' && found.item.sound ? this.alternatives(found.item, found.track) : found?.item.type === 'reaction' ? this.reactionAlternatives(found.item) : this.library(),
+    );
     if (!found) {
       this.root.append(
         h('div', { class: 'insp-head' }, h('h2', {}, 'Nothing selected')),
@@ -49,13 +54,23 @@ export class Inspector {
       return;
     }
     const { item, track } = found;
-    const title = { clip: 'Clip', freeze: 'Hold (frozen frame)', card: 'Text screen', text: 'Text', audio: { voice: 'Voice line', music: 'Music', sfx: 'Sound effect' }[track.role] || 'Sound' }[item.type];
+    const title = {
+      clip: 'Clip',
+      freeze: 'Hold (frozen frame)',
+      card: 'Text screen',
+      text: 'Text',
+      arrow: 'Arrow',
+      reaction: item.place === 'after' ? 'Reaction after the clip' : 'Reaction over the clip',
+      audio: { voice: 'Voice line', music: 'Music', sfx: item.pair_of ? 'Sound for a reaction' : 'Sound effect' }[track.role] || 'Sound',
+    }[item.type];
     this.root.append(h('div', { class: 'insp-head' }, h('h2', {}, title), h('span', { class: 'muted small', 'data-role': 'times' }, this.times(item))));
     if (item.type === 'clip') this.root.append(...this.clip(item));
     if (item.type === 'freeze') this.root.append(this.lengthField(item, 'Hold for'));
     if (item.type === 'card') this.root.append(this.textBox(item), this.lengthField(item, 'Show for'));
     if (item.type === 'text') this.root.append(this.textBox(item), ...this.textLook(item), this.lengthField(item, 'Show for'));
     if (item.type === 'audio') this.root.append(...this.audio(item, track));
+    if (item.type === 'reaction') this.root.append(...this.reaction(item));
+    if (item.type === 'arrow') this.root.append(...this.arrow(item));
     this.root.append(h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'btn danger small', onclick: () => this.app.remove(item.id) }, 'Delete')));
   }
 
@@ -343,8 +358,8 @@ export class Inspector {
     );
   }
 
-  search(onChange) {
-    const input = h('input', { class: 'input', placeholder: 'Search sounds', value: this.filter });
+  search(onChange, placeholder = 'Search sounds') {
+    const input = h('input', { class: 'input', placeholder, value: this.filter });
     input.addEventListener('input', () => {
       this.filter = input.value;
       onChange();
@@ -391,6 +406,7 @@ export class Inspector {
     const list = h('div', { class: 'snd-list' });
     const fill = () => {
       list.innerHTML = '';
+      if (this.libKind === 'reactions') return this.reactionLibrary(list);
       const sounds = this.app.sounds.filter((s) => s.kind === this.libKind && this.matches(s)).sort((a, b) => (b.when.length > 0) - (a.when.length > 0) || b.score - a.score);
       let untagged = false;
       for (const s of sounds) {
@@ -417,12 +433,218 @@ export class Inspector {
     return h(
       'div',
       { class: 'alts' },
-      h('h2', {}, 'Sound library'),
-      h('div', { class: 'muted small', style: 'margin:2px 0 8px' }, `${this.libKind === 'music' ? 'Add music under the whole reel, from the start.' : 'Add a sound at the playhead.'} Click a sound on the timeline to see what could replace it.`),
-      h('div', { class: 'row', style: 'margin-bottom:8px' }, tab('sfx', 'Sound effects'), tab('music', 'Music')),
-      this.search(fill),
+      h('h2', {}, this.libKind === 'reactions' ? 'Reaction library' : 'Sound library'),
+      h('div', { class: 'muted small', style: 'margin:2px 0 8px' }, this.libKind === 'reactions' ? 'Add a reaction at the playhead: over the clip, or full screen after it. Click one on the timeline to see what could replace it.' : `${this.libKind === 'music' ? 'Add music under the whole reel, from the start.' : 'Add a sound at the playhead.'} Click a sound on the timeline to see what could replace it.`),
+      h('div', { class: 'row', style: 'margin-bottom:8px' }, tab('sfx', 'Sound effects'), tab('music', 'Music'), tab('reactions', 'Reactions')),
+      this.search(fill, this.libKind === 'reactions' ? 'Search reactions' : 'Search sounds'),
       list,
     );
+  }
+
+  // ---- reactions ----
+  /** One reaction as a row: its still, name, length, badges; buttons given by the caller. */
+  reactionRow(r, { why, buttons }) {
+    const badges = [
+      r.kind === 'image' ? h('span', { class: 'badge' }, 'Picture') : h('span', { class: 'badge' }, SOUND_BADGE[r.has_sound] || 'Sound'),
+      r.green ? h('span', { class: 'badge green' }, 'Green screen') : null,
+      r.place !== 'both' ? h('span', { class: 'badge' }, r.place === 'over' ? 'Over only' : 'After only') : null,
+      h('span', { class: 'badge score' }, r.score),
+    ];
+    return h(
+      'div',
+      { class: 'rxrow', title: [r.what, `For: ${r.when.join(', ')}`].join('\n') },
+      h('img', { class: 'rxstill', src: fileUrl(r.still), loading: 'lazy', alt: '' }),
+      h(
+        'div',
+        { class: 'snd-main' },
+        h('div', {}, h('b', {}, r.name), ' ', h('span', { class: 'muted small' }, r.kind === 'image' ? 'picture' : `${(r.seconds || 0).toFixed(1)} s`)),
+        h('div', { class: 'row wrap', style: 'gap:4px;margin:3px 0' }, badges),
+        h('div', { class: 'muted small' }, why || r.when.join(', ')),
+      ),
+      h('div', { class: 'col', style: 'gap:4px' }, buttons),
+    );
+  }
+
+  matchesReaction(r) {
+    const q = this.filter.trim().toLowerCase();
+    return !q || `${r.name} ${r.id} ${r.when.join(' ')} ${r.what}`.toLowerCase().includes(q);
+  }
+
+  /** The ranked replacements for a placed reaction (the reaction library README's rule). */
+  reactionAlternatives(item) {
+    const ranked = rankReactions({ reactions: this.app.reactions, slot: item.slot || { when: [] }, current: item.reaction, place: item.place, learned: this.app.learned });
+    const list = h('div', { class: 'snd-list' });
+    const fill = () => {
+      list.innerHTML = '';
+      let tier = null;
+      ranked.forEach((x, rank) => {
+        const r = this.app.reaction(x.id);
+        if (!r || !this.matchesReaction(r)) return;
+        if (x.tier !== tier) {
+          tier = x.tier;
+          list.append(h('h3', {}, RX_TIER_TITLE[tier]));
+        }
+        const shared = x.shared ? `${x.shared} tag${x.shared > 1 ? 's' : ''} in common` : '';
+        list.append(
+          this.reactionRow(r, {
+            why: x.why || [shared, r.when.join(', ')].filter(Boolean).join(': '),
+            buttons: [
+              h('button', { class: 'btn small', title: 'See and hear it in the reel, in this place, then go back', onclick: () => this.app.tryReaction(item.id, r.id) }, 'Try'),
+              h('button', { class: 'btn small primary', onclick: () => this.app.replaceReaction(item.id, r.id, { tier: x.tier, rank }) }, 'Use'),
+            ],
+          }),
+        );
+      });
+    };
+    fill();
+    return h(
+      'div',
+      { class: 'alts' },
+      h('h2', {}, 'Swap this reaction'),
+      h('div', { class: 'muted small', style: 'margin:2px 0 8px' }, 'Best matches first. Try plays it in the reel, then goes back. Use keeps its time, place and size. A picture brings a sound with it.'),
+      this.search(fill, 'Search reactions'),
+      list,
+    );
+  }
+
+  /** The reaction library, to add one at the playhead (on the Reactions tab of the library list). */
+  reactionLibrary(list) {
+    const items = this.app.reactions.filter((r) => this.matchesReaction(r)).sort((a, b) => b.score - a.score);
+    for (const r of items) {
+      list.append(
+        this.reactionRow(r, {
+          buttons: [
+            r.place !== 'after' ? h('button', { class: 'btn small primary', onclick: () => this.app.addReaction(r.id, 'over') }, 'Add over') : null,
+            r.place !== 'over' ? h('button', { class: 'btn small', onclick: () => this.app.addReaction(r.id, 'after') }, 'Add after') : null,
+          ],
+        }),
+      );
+    }
+  }
+
+  reaction(item) {
+    const r = this.app.reaction(item.reaction) || { name: item.reaction, when: [], what: '', score: 0, place: 'both' };
+    const out = [];
+    out.push(
+      h('div', { class: 'rxhead' }, h('img', { class: 'rxstill big', src: fileUrl(item.still), alt: '' }), h('div', {}, h('b', {}, r.name), ' ', h('span', { class: 'badge score' }, `score ${r.score}`), h('div', { class: 'muted small' }, r.what))),
+    );
+    if (item.slot?.moment) out.push(h('div', { class: 'small', style: 'margin:8px 0 2px' }, h('span', { class: 'muted' }, 'Chosen for: '), item.slot.moment));
+    out.push(h('div', { class: 'muted small', style: 'margin-bottom:10px' }, `Its tags: ${r.when.join(', ')}`));
+    // the two one-click switches
+    const can = (place) => r.place === 'both' || r.place === place;
+    out.push(
+      h(
+        'div',
+        { class: 'field' },
+        h('span', { class: 'small muted' }, 'Where'),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { class: `btn small${item.place === 'over' ? ' on' : ''}`, disabled: !can('over') && item.place !== 'over', title: can('over') ? 'Small, over the clip while it plays' : 'You set this one for after only', onclick: () => this.app.setReactionPlace(item.id, 'over') }, 'Over the clip'),
+          h('button', { class: `btn small${item.place === 'after' ? ' on' : ''}`, disabled: !can('after') && item.place !== 'after', title: can('after') ? 'Full screen, once the clip has ended' : 'You set this one for over only', onclick: () => this.app.setReactionPlace(item.id, 'after') }, 'After the clip'),
+        ),
+      ),
+    );
+    if (item.kind === 'clip') {
+      out.push(
+        h(
+          'div',
+          { class: 'field' },
+          h('span', { class: 'small muted' }, `Its own sound${r.audio ? ` (you set: ${{ keep: 'keep it', mute: 'mute it', either: 'either' }[r.audio]})` : ''}`),
+          h(
+            'div',
+            { class: 'row' },
+            h('button', { class: `btn small${item.sound ? ' on' : ''}`, disabled: !item.media_has_audio, onclick: () => this.app.setReactionSound(item.id, true) }, 'Sound on'),
+            h('button', { class: `btn small${!item.sound ? ' on' : ''}`, onclick: () => this.app.setReactionSound(item.id, false) }, 'Sound off'),
+          ),
+        ),
+      );
+      if (item.sound && item.media_has_audio) out.push(this.volume(item, 'reaction'));
+    }
+    const pair = item.pair ? findItem(this.app.state.project, item.pair)?.item : null;
+    out.push(
+      h(
+        'div',
+        { class: 'field' },
+        h('span', { class: 'small muted' }, 'Sound that goes with it'),
+        pair
+          ? h('div', { class: 'row' }, h('span', {}, this.app.soundName(pair.sound)), h('button', { class: 'btn small', onclick: () => this.app.select(pair.id) }, 'Change'))
+          : h('div', { class: 'muted small' }, item.kind === 'image' ? 'None yet.' : item.sound ? 'Its own sound plays.' : 'None.'),
+        !pair ? h('button', { class: 'btn small', style: 'margin-top:6px', onclick: () => this.app.pairSound(item.id) }, 'Add a matching sound') : null,
+      ),
+    );
+    if (item.place === 'over') {
+      const b = item.box || { x: 0, y: 0, w: 420, h: 236 };
+      const setBox = (key) => (p, v) => {
+        const it = findItem(p, item.id).item;
+        const nb = { ...it.box };
+        if (key === 'w') {
+          nb.h = Math.round((v * (it.mh || 9)) / (it.mw || 16));
+          nb.w = v;
+        } else nb[key] = v;
+        it.box = nb;
+      };
+      const corner = (c) => h('button', { class: 'btn small', onclick: () => this.app.reactionToCorner(item.id, c) }, { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right' }[c]);
+      out.push(
+        h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Place it (or drag it on the picture; the round handle resizes)'), h('div', { class: 'row wrap' }, corner('top-left'), corner('top-right'), corner('bottom-left'), corner('bottom-right'))),
+        h(
+          'div',
+          { class: 'row' },
+          this.number('Left', b.x, { step: 10, unit: 'px', apply: setBox('x') }),
+          this.number('Top', b.y, { step: 10, unit: 'px', apply: setBox('y') }),
+          this.number('Width', b.w, { step: 10, min: 80, max: 1080, unit: 'px', apply: setBox('w') }),
+        ),
+      );
+    }
+    out.push(
+      h(
+        'div',
+        { class: 'row' },
+        item.place === 'over'
+          ? this.number('Starts at', item.start, {
+              step: 0.05,
+              min: 0,
+              apply: (p, v) => {
+                const it = findItem(p, item.id).item;
+                const d = Math.max(0, v) - it.start;
+                it.start += d;
+                const pr = it.pair ? findItem(p, it.pair)?.item : null;
+                if (pr) pr.start = Math.max(0, pr.start + d);
+              },
+            })
+          : null,
+        this.number('Length', item.dur, {
+          step: 0.1,
+          min: 0.1,
+          apply: (p, v) => {
+            const f = findItem(p, item.id);
+            if (f.track.type === 'video') editVideo(p, this.app.state.linked, () => (f.item.dur = Math.max(0.1, v)));
+            else f.item.dur = Math.max(0.1, v);
+          },
+        }),
+      ),
+    );
+    if (item.kind === 'clip' && item.media_dur && item.dur > item.media_dur - item.in + 0.05) out.push(h('div', { class: 'muted small' }, 'Longer than the clip: its last frame is held.'));
+    return out;
+  }
+
+  arrow(item) {
+    return [
+      h('p', { class: 'muted small' }, 'Drag the round handle at the tip onto the person, at any moment: the arrow moves there at that moment and glides between the moments you set. Drag the pink handle to turn it.'),
+      h(
+        'div',
+        { class: 'row wrap', style: 'margin-bottom:10px' },
+        h('button', { class: 'btn small primary', title: 'Starting from where the tip is now, follow the person through the clip', onclick: () => this.app.trackArrow(item.id) }, 'Follow this person'),
+        h('button', { class: 'btn small', onclick: () => this.app.clearArrowKeys(item.id) }, 'Keep it still'),
+      ),
+      h('div', { class: 'muted small', style: 'margin-bottom:8px' }, `${(item.keys || []).length} position${(item.keys || []).length === 1 ? '' : 's'} set.`),
+      h(
+        'div',
+        { class: 'row' },
+        this.number('Size', item.size || 1, { step: 0.1, min: 0.3, max: 3, unit: '1 is normal', apply: (p, v) => (findItem(p, item.id).item.size = Math.max(0.3, v)) }),
+        this.lengthField(item, 'Show for'),
+      ),
+    ];
   }
 }
 

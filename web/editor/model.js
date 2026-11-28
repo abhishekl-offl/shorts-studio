@@ -1,12 +1,17 @@
 // Timeline rules shared by the editor page, the export page and the server. No DOM, no Node APIs.
 //
-// A project has tracks. The video track is a packed sequence (no gaps): clip, freeze or card items.
-// Other tracks hold free items: text, and audio (voice, music, sound effects).
-//   clip    {src, in, out}          plays source seconds in..out at normal speed
-//   freeze  {src, at, dur}          holds one source frame
-//   card    {dur, text}             a full-frame text screen
-//   text    {start, dur, text}      words over the picture
-//   audio   {src, start, in, out}   plays source seconds in..out, starting at `start`
+// A project has tracks. The video track is a packed sequence (no gaps): clip, freeze, card or reaction items.
+// Other tracks hold free items: reactions over the picture, arrows, text, and audio (voice, music, effects).
+//   clip     {src, in, out}          plays source seconds in..out at normal speed
+//   freeze   {src, at, dur}          holds one source frame
+//   card     {dur, text}             a full-frame text screen
+//   reaction {reaction, kind, src, in, dur, place, box?, sound}
+//            a meme clip or picture from the reaction library. place "after": a video-track item shown full
+//            screen; place "over": on the reactions track, drawn in `box` over the picture. A clip plays from
+//            `in` and holds its last frame if `dur` is longer than what is left of it.
+//   arrow    {start, dur, keys: [{t, x, y, angle}]}   a big arrow; keys are seconds from its start
+//   text     {start, dur, text}      words over the picture
+//   audio    {src, start, in, out}   plays source seconds in..out, starting at `start`
 // Every item has `start` (seconds on the timeline) and a length: out - in, or dur.
 
 export const EPS = 1e-6;
@@ -184,6 +189,34 @@ export function trimEdge(it, edge, delta) {
     it.out += d;
     return d;
   }
+  if (it.type === 'reaction') {
+    const over = it.place === 'over';
+    if (edge === 'l') {
+      // the head: a clip starts later (or earlier) in itself; the reaction gets shorter (or longer)
+      const lo = Math.max(it.kind === 'clip' ? -it.in : -Infinity, over ? -it.start : -Infinity);
+      const hi = Math.min(it.dur - MIN_LEN, it.kind === 'clip' && it.media_dur ? it.media_dur - 0.05 - it.in : Infinity);
+      const d = clamp(delta, lo, hi);
+      if (it.kind === 'clip') it.in += d;
+      if (over) it.start += d;
+      it.dur -= d;
+      return d;
+    }
+    const d = Math.max(delta, -(it.dur - MIN_LEN)); // longer than the clip: its last frame is held
+    it.dur += d;
+    return d;
+  }
+  if (it.type === 'arrow') {
+    if (edge === 'l') {
+      const d = clamp(delta, -it.start, it.dur - MIN_LEN);
+      it.start += d;
+      it.dur -= d;
+      for (const k of it.keys || []) k.t -= d; // keys stay on the same moment of the picture
+      return d;
+    }
+    const d = Math.max(delta, -(it.dur - MIN_LEN));
+    it.dur += d;
+    return d;
+  }
   // freeze, card, text: only a length
   if (edge === 'l') {
     const d = clamp(delta, it.type === 'text' ? -it.start : -Infinity, it.dur - MIN_LEN);
@@ -281,4 +314,145 @@ export function retimeCaption(caption, text, span) {
       return out;
     }),
   };
+}
+
+// ---- projects made before reactions and arrows existed ----
+
+/** Add the tracks a project needs, in timeline order. Safe to call on every load. */
+export function normalizeProject(p) {
+  const want = [
+    { id: 'reactions', type: 'overlay', name: 'Reactions', after: 'video' },
+    { id: 'graphics', type: 'graphics', name: 'Arrows', after: 'reactions' },
+  ];
+  for (const w of want) {
+    if (p.tracks.some((t) => t.type === w.type)) continue;
+    const i = p.tracks.findIndex((t) => t.id === w.after || (w.after === 'video' && t.type === 'video'));
+    p.tracks.splice(i + 1, 0, { id: w.id, type: w.type, name: w.name, items: [] });
+  }
+  if (!p.channel) p.channel = p.format === 'oops_diary' ? 'oops' : 'unreal';
+  return p;
+}
+
+export const overlayTrack = (p) => p.tracks.find((t) => t.type === 'overlay');
+export const graphicsTrack = (p) => p.tracks.find((t) => t.type === 'graphics');
+
+// ---- reactions ----
+
+/** Where in its own clip a reaction is at timeline time t (its last frame is held once the clip runs out). */
+export function reactionMediaTime(it, t, fps = 30) {
+  const last = it.media_dur ? Math.max(0, it.media_dur - 1 / fps) : Infinity;
+  return Math.min(last, it.in + Math.max(0, t - it.start));
+}
+
+/** The part of a reaction clip's own sound that plays, as an audio range, or null (no sound, or an image). */
+export function reactionAudio(it) {
+  if (it.kind !== 'clip' || !it.sound || it.muted || !it.media_has_audio) return null;
+  const length = Math.min(it.dur, (it.media_dur || Infinity) - it.in);
+  if (!(length > 0.02)) return null;
+  return { id: `${it.id}#a`, type: 'audio', src: it.src, start: it.start, in: it.in, out: it.in + length, gain_db: it.gain_db ?? 0, fade_out: 0.08 };
+}
+
+/** A box for a reaction over the picture: the layout's corner and width, the media's shape. */
+export function defaultBox(layout, mw, mh, corner) {
+  const L = layout || {};
+  const frame = L.frame || { w: 1080, h: 1920 };
+  const ro = L.reaction_over || {};
+  const safe = L.safe || { top: 160, bottom: 400, left: 40, right: 150 };
+  const w = Math.round(ro.w || 420);
+  const h = Math.round((w * (mh || 9)) / (mw || 16));
+  const m = ro.margin ?? 40;
+  const c = corner || ro.corner || 'top-right';
+  const x = c.endsWith('left') ? safe.left + m : frame.w - safe.right - m - w;
+  const y = c.startsWith('top') ? (L.clip_area?.y ?? safe.top) + m : frame.h - safe.bottom - m - h;
+  return { x: Math.round(x), y: Math.round(y), w, h };
+}
+
+/** The corner a box sits nearest to, so a new picture of another shape can keep that corner where it was. */
+export function nearestCorner(box, frame = { w: 1080, h: 1920 }) {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  return `${cy < frame.h / 2 ? 'top' : 'bottom'}-${cx < frame.w / 2 ? 'left' : 'right'}`;
+}
+
+/** The same box for media of another shape: same width, the nearest corner stays put. */
+export function refitBox(box, mw, mh, frame = { w: 1080, h: 1920 }) {
+  const corner = nearestCorner(box, frame);
+  const h = Math.round((box.w * (mh || 9)) / (mw || 16));
+  const y = corner.startsWith('top') ? box.y : box.y + box.h - h;
+  return { x: box.x, y, w: box.w, h };
+}
+
+/** Items in other tracks that go with a reaction: its paired sound. */
+export const pairedWith = (p, it) => (it.pair ? findItem(p, it.pair) : null);
+
+/**
+ * Move a reaction from over the picture to after the clip it sits on (full screen), or back.
+ * Its paired sound keeps its distance from the reaction. Returns the reaction.
+ */
+export function switchPlace(p, id, place, { linked = true, box } = {}) {
+  const found = findItem(p, id);
+  if (!found || found.item.type !== 'reaction' || found.item.place === place) return found?.item || null;
+  const it = found.item;
+  const pair = pairedWith(p, it);
+  const pairOffset = pair ? pair.item.start - it.start : 0;
+  const v = videoTrack(p);
+  const over = overlayTrack(p);
+  if (place === 'after') {
+    // after the video item it starts on (or the last one)
+    const host = videoItemAt(p, it.start) || v.items[v.items.length - 1];
+    editVideo(p, linked, () => {
+      over.items = over.items.filter((x) => x.id !== id);
+      it.over_box = it.box;
+      delete it.box;
+      it.place = 'after';
+      v.items.splice(v.items.indexOf(host) + 1, 0, it);
+    });
+  } else {
+    const i = v.items.indexOf(it);
+    const prev = v.items[i - 1] || null;
+    editVideo(p, linked, () => {
+      v.items.splice(i, 1);
+    });
+    it.place = 'over';
+    it.box = it.over_box || box || { x: 620, y: 520, w: 420, h: 236 };
+    delete it.over_box;
+    // over the end of the clip it came after
+    it.start = prev ? Math.max(prev.start, end(prev) - it.dur) : 0;
+    over.items.push(it);
+  }
+  if (pair) pair.item.start = Math.max(0, it.start + pairOffset);
+  fitMusic(p);
+  return it;
+}
+
+// ---- arrows ----
+
+/** Where an arrow is at timeline time t: {x, y, angle} (tip position in frame pixels, angle in degrees). */
+export function arrowAt(it, t) {
+  const keys = (it.keys || []).slice().sort((a, b) => a.t - b.t);
+  if (!keys.length) return { x: 540, y: 960, angle: 135 };
+  const u = t - it.start;
+  if (u <= keys[0].t) return keys[0];
+  if (u >= keys[keys.length - 1].t) return keys[keys.length - 1];
+  let k = 0;
+  while (k < keys.length - 2 && keys[k + 1].t < u) k++;
+  const a = keys[k];
+  const b = keys[k + 1];
+  const f = (u - a.t) / Math.max(1e-6, b.t - a.t);
+  let da = (b.angle ?? 135) - (a.angle ?? 135);
+  if (da > 180) da -= 360;
+  if (da < -180) da += 360;
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, angle: (a.angle ?? 135) + da * f };
+}
+
+/** Set the arrow's position at timeline time t: replace a key within half a frame, or add one. */
+export function setArrowKey(it, t, pos, fps = 30) {
+  const u = Math.max(0, Math.min(it.dur, t - it.start));
+  it.keys = it.keys || [];
+  const near = it.keys.find((k) => Math.abs(k.t - u) < 0.5 / fps);
+  const at = arrowAt(it, t);
+  const key = { t: Math.round(u * 1000) / 1000, x: Math.round(pos.x ?? at.x), y: Math.round(pos.y ?? at.y), angle: Math.round(pos.angle ?? at.angle) };
+  if (near) Object.assign(near, key);
+  else it.keys.push(key);
+  it.keys.sort((a, b) => a.t - b.t);
 }

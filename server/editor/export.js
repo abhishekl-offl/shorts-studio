@@ -11,14 +11,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg, resolveSrc } from '../lib/config.js';
 import { ffmpeg, probe } from '../lib/ff.js';
-import { dur, totalDuration, videoTrack, viewRect, viewMoves, captionWords } from '../../web/editor/model.js';
+import { dur, normalizeProject, overlayTrack, reactionAudio, totalDuration, videoTrack, viewRect, viewMoves, captionWords } from '../../web/editor/model.js';
 
 const jobs = new Map();
 export const getJob = (id) => jobs.get(id);
 const n3 = (v) => (Math.round(v * 1000) / 1000).toString();
 
 export function hasOverlay(project) {
+  if (project.channel && project.watermark !== false) return true; // the channel's own mark is on every frame
   if (videoTrack(project).items.some((it) => it.type === 'card')) return true;
+  if (project.tracks.some((t) => t.type === 'graphics' && !t.muted && t.items.length)) return true;
   if (project.tracks.some((t) => t.type === 'text' && !t.muted && t.items.length)) return true;
   return !!project.captions && captionWords(project).length > 0;
 }
@@ -40,6 +42,7 @@ function viewFilter(item, info, seconds, W, H) {
 }
 
 async function buildGraph(project, workDir) {
+  normalizeProject(project);
   const W = project.width;
   const H = project.height;
   const fps = project.fps;
@@ -74,8 +77,29 @@ async function buildGraph(project, workDir) {
     const seconds = dur(it);
     const frames = frame(it.start + seconds) - frame(it.start);
     if (frames <= 0) continue;
-    const tail = `setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS[v${k}]`;
-    if (it.type === 'clip') {
+    const tail = `setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${n3(Math.max(1, seconds))},trim=end_frame=${frames},setpts=PTS-STARTPTS[v${k}]`;
+    if (it.type === 'reaction') {
+      // full screen after the clip: the picture fitted whole, over a blurred, darker copy of itself
+      const file = resolveSrc(it.src);
+      const fill = (inLabel) =>
+        [
+          `${inLabel}split=2[ra${k}][rb${k}]`,
+          `[ra${k}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=40:2,eq=brightness=-0.18[rbg${k}]`,
+          `[rb${k}]scale=${W}:${H}:force_original_aspect_ratio=decrease[rfg${k}]`,
+          `[rbg${k}][rfg${k}]overlay=(W-w)/2:(H-h)/2,${tail}`,
+        ].join(';');
+      if (it.kind === 'image') {
+        const i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', file]);
+        filters.push(fill(`[${i}:v]format=rgb24,`));
+      } else {
+        const info = await probe(file);
+        const play = Math.max(0.05, Math.min(seconds, (it.media_dur || info.duration) - it.in));
+        const i = add(['-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
+        filters.push(fill(`[${i}:v]fps=${fps},`));
+        const ra = reactionAudio(it);
+        if (ra && info.hasAudio && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, ra.out - ra.in, it.start, it.gain_db ?? 0, 0, 0.08);
+      }
+    } else if (it.type === 'clip') {
       const file = resolveSrc(it.src);
       const info = await probe(file);
       const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.5), '-i', file]);
@@ -98,10 +122,40 @@ async function buildGraph(project, workDir) {
   filters.push(`${vLabels.join('')}concat=n=${vLabels.length}:v=1:a=0[vcat]`);
 
   let vout = 'vcat';
+  // reactions over the picture: the see-through copy for green screen, a white frame round the others
+  const overTrack = overlayTrack(project);
+  const overs = (overTrack?.items || []).filter((it) => it.type === 'reaction' && it.box && it.start < total - 0.01);
+  for (const [j, it] of overs.entries()) {
+    const seconds = Math.min(dur(it), total - it.start);
+    const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+    const w = even(it.box.w);
+    const h = even(it.box.h);
+    let i;
+    let info = null;
+    if (it.kind === 'image') i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', resolveSrc(it.src)]);
+    else {
+      const file = resolveSrc(it.alpha || it.src);
+      info = await probe(file);
+      const play = Math.max(0.05, Math.min(seconds, (it.media_dur || info.duration) - it.in));
+      // the see-through copy is VP9 with alpha: only the libvpx decoder keeps the alpha
+      i = add([...(it.alpha ? ['-c:v', 'libvpx-vp9'] : []), '-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
+    }
+    const frameAround = it.alpha ? '' : `,pad=${w + 12}:${h + 12}:6:6:color=white`;
+    const x = Math.round(it.box.x - (it.alpha ? 0 : 6));
+    const y = Math.round(it.box.y - (it.alpha ? 0 : 6));
+    filters.push(
+      `[${i}:v]${it.kind === 'image' ? '' : `fps=${fps},`}format=rgba,scale=${w}:${h}${frameAround},tpad=stop_mode=clone:stop_duration=${n3(seconds + 1)},trim=duration=${n3(seconds)},setpts=PTS-STARTPTS+${n3(it.start)}/TB[ro${j}]`,
+      `[${vout}][ro${j}]overlay=${x}:${y}:eof_action=pass:format=auto:enable='between(t,${n3(it.start)},${n3(it.start + seconds)})'[vr${j}]`,
+    );
+    vout = `vr${j}`;
+    const ra = reactionAudio(it);
+    if (ra && info?.hasAudio && !overTrack.muted && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, Math.min(seconds, ra.out - ra.in), it.start, it.gain_db ?? 0, 0, 0.08);
+  }
+
   let overlayInput = -1;
   if (hasOverlay(project)) {
     overlayInput = add(['-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0']);
-    filters.push(`[vcat][${overlayInput}:v]overlay=0:0:format=auto:eof_action=pass[vov]`);
+    filters.push(`[${vout}][${overlayInput}:v]overlay=0:0:format=auto:eof_action=pass[vov]`);
     vout = 'vov';
   }
 
@@ -120,8 +174,9 @@ async function buildGraph(project, workDir) {
     filters.push(`[${i}:a]anull[amix]`);
   } else if (audio.length === 1) filters.push(`[${audio[0]}]anull[amix]`);
   else filters.push(`${audio.map((l) => `[${l}]`).join('')}amix=inputs=${audio.length}:normalize=0:dropout_transition=0[amix]`);
-  // A safety limiter only: it touches peaks that would clip and leaves the levels the owner set alone.
-  filters.push(`[amix]alimiter=limit=0.95:attack=5:release=50:level=0,apad=whole_dur=${n3(total)},atrim=duration=${n3(total)}[aout]`);
+  // A safety limiter only: it touches peaks above -1.5 dB (phones crackle near full scale) and leaves the levels
+  // the owner set alone.
+  filters.push(`[amix]alimiter=limit=0.84:attack=5:release=50:level=0,apad=whole_dur=${n3(total)},atrim=duration=${n3(total)}[aout]`);
 
   return { inputs, filters, vout, overlayInput, total, frames: frame(total) };
 }

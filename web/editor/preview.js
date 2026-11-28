@@ -1,7 +1,7 @@
 // The player: shows the project at any time and plays it with every sound, without rendering anything.
 // Picture: real <video> elements, framed with CSS. Sound: the Web Audio clock is the master, every audio
 // item is scheduled on it, and the videos follow it.
-import { EPS, dbToGain, dur, end, totalDuration, videoItemAt, videoTrack, viewRect } from './model.js';
+import { EPS, dbToGain, dur, end, overlayTrack, reactionAudio, reactionMediaTime, totalDuration, videoItemAt, videoTrack, viewRect } from './model.js';
 import { drawOverlays } from './overlays.js';
 
 export const fileUrl = (src) => `/file?p=${encodeURIComponent(src)}`;
@@ -10,6 +10,8 @@ export class Preview {
   /** stage: element holding .video-layer and canvas.overlay. getState: () => ({project, srcInfo, rev}). */
   constructor({ stage, getState, onTick }) {
     this.videoLayer = stage.querySelector('.video-layer');
+    this.rxLayer = stage.querySelector('.reaction-layer');
+    this.rx = new Map(); // reaction element key -> {fg, bg, kind, after}
     this.canvas = stage.querySelector('canvas.overlay');
     this.g = this.canvas.getContext('2d');
     this.getState = getState;
@@ -129,17 +131,20 @@ export class Preview {
     this.stopLive();
     const session = ++this.session;
     const { project } = this.getState();
+    const play = (it) => {
+      if (it.muted || end(it) <= this.t + 0.005) return;
+      this.buffer(it.src).then(
+        (buf) => {
+          if (session === this.session && this.playing) this.startItem(it, buf);
+        },
+        (err) => console.warn(err.message),
+      );
+    };
     for (const track of project.tracks) {
-      if (track.type !== 'audio' || track.muted) continue;
-      for (const it of track.items) {
-        if (it.muted || end(it) <= this.t + 0.005) continue;
-        this.buffer(it.src).then(
-          (buf) => {
-            if (session === this.session && this.playing) this.startItem(it, buf);
-          },
-          (err) => console.warn(err.message),
-        );
-      }
+      if (track.type === 'audio' && !track.muted) track.items.forEach(play);
+      // a reaction clip with its sound on plays its own sound, over the picture or after the clip
+      if (track.type === 'overlay' && !track.muted) for (const it of track.items) if (it.type === 'reaction' && reactionAudio(it)) play(reactionAudio(it));
+      if (track.type === 'video') for (const it of track.items) if (it.type === 'reaction' && reactionAudio(it)) play(reactionAudio(it));
     }
   }
 
@@ -223,7 +228,7 @@ export class Preview {
     const last = new Map(); // src -> {slot, pos, index}
     const items = videoTrack(project).items;
     items.forEach((it, i) => {
-      if (!it.src) return;
+      if (!it.src || it.type === 'reaction') return; // reactions have their own elements (syncReactions)
       const p0 = it.type === 'clip' ? it.in : it.at;
       const p1 = it.type === 'clip' ? it.out : it.at;
       const prev = last.get(it.src);
@@ -280,6 +285,7 @@ export class Preview {
       this.assignRev = rev;
     }
     this.syncVideo(project, srcInfo);
+    this.syncReactions(project);
     const key = `${rev}:${this.t.toFixed(4)}`;
     if (key !== this.drawn) {
       drawOverlays(this.g, project, this.t, rev);
@@ -349,6 +355,92 @@ export class Preview {
         const s = project.width / r[2];
         el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
       }
+    }
+  }
+
+  // ---- reactions ----
+  /** Elements for one reaction: a video (clip; the see-through copy when it goes over the picture) or an image,
+   *  plus a blurred copy behind it when it fills the screen after a clip. */
+  rxFor(it, after) {
+    const src = after ? it.src : it.alpha || it.src;
+    const key = `${it.id}|${after ? 'after' : 'over'}|${src}`;
+    let r = this.rx.get(key);
+    if (r) return r;
+    const make = (cls) => {
+      const el = document.createElement(it.kind === 'image' ? 'img' : 'video');
+      el.className = `rx ${cls}`;
+      if (it.kind !== 'image') {
+        el.muted = true; // its sound, when on, plays through the sound engine with everything else
+        el.playsInline = true;
+        el.preload = 'auto';
+      }
+      el.draggable = false;
+      el.src = fileUrl(src);
+      el.style.visibility = 'hidden';
+      this.rxLayer.appendChild(el);
+      return el;
+    };
+    r = { key, kind: it.kind, after, bg: after ? make('rx-bg') : null, fg: make(after ? 'rx-fg' : `rx-over${it.alpha ? '' : ' boxed'}`) };
+    this.rx.set(key, r);
+    return r;
+  }
+
+  syncReactions(project) {
+    const t = this.t;
+    const { width: W, height: H } = project;
+    const active = videoItemAt(project, t);
+    const list = [
+      ...(overlayTrack(project)?.items || []).filter((x) => x.type === 'reaction').map((it) => ({ it, after: false })),
+      ...videoTrack(project).items.filter((x) => x.type === 'reaction').map((it) => ({ it, after: true })),
+    ];
+    const keep = new Set();
+    list.forEach(({ it, after }, order) => {
+      const on = after ? active === it : t >= it.start - EPS && t < end(it) - EPS;
+      const soon = it.start > t && it.start - t < 3; // get it ready a little before it shows
+      if (!on && !soon) return;
+      const r = this.rxFor(it, after);
+      keep.add(r.key);
+      const els = [r.bg, r.fg].filter(Boolean);
+      for (const el of els) el.style.visibility = on ? 'visible' : 'hidden';
+      r.fg.style.zIndex = String(10 + order);
+      // size and place
+      const mw = it.mw || 16;
+      const mh = it.mh || 9;
+      if (after) {
+        const k = Math.min(W / mw, H / mh);
+        Object.assign(r.fg.style, { left: `${(W - mw * k) / 2}px`, top: `${(H - mh * k) / 2}px`, width: `${mw * k}px`, height: `${mh * k}px` });
+        const c = Math.max(W / mw, H / mh) * 1.08;
+        Object.assign(r.bg.style, { left: `${(W - mw * c) / 2}px`, top: `${(H - mh * c) / 2}px`, width: `${mw * c}px`, height: `${mh * c}px` });
+      } else {
+        const b = it.box || { x: 620, y: 520, w: 420, h: 236 };
+        Object.assign(r.fg.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+      }
+      if (it.kind === 'image') return;
+      const want = reactionMediaTime(it, t, project.fps);
+      const held = it.media_dur && t - it.start >= it.media_dur - it.in - 1 / project.fps;
+      for (const el of els) {
+        if (!on) {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - it.in) > 0.05 && !el.seeking) el.currentTime = it.in;
+        } else if (this.playing && !held) {
+          if (el.paused) {
+            if (Math.abs(el.currentTime - want) > 0.05) el.currentTime = want;
+            el.play().catch(() => {});
+          } else if (Math.abs(el.currentTime - want) > 0.25 && !el.seeking) el.currentTime = want;
+        } else {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - want) > 0.02 && !el.seeking) el.currentTime = want;
+        }
+      }
+    });
+    for (const [key, r] of this.rx) {
+      if (keep.has(key)) continue;
+      for (const el of [r.bg, r.fg].filter(Boolean)) {
+        if (el.pause) el.pause();
+        el.removeAttribute('src');
+        el.remove();
+      }
+      this.rx.delete(key);
     }
   }
 }

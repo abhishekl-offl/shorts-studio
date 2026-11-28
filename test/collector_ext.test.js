@@ -90,7 +90,7 @@ test('hello from the clip saver: categories come back, the check-in and the webd
   assert.deepEqual(r.jobs, []);
   let st = browserStatus();
   assert.equal(st.state, 'closed'); // no Chrome has the test profile open
-  assert.equal(st.extension.connected, false); // heard from, but the window is not open
+  assert.equal(st.extension.connected, true); // heard from just now: it can be in his own Chrome, no window needed
   assert.ok(st.extension.seen_at);
   assert.equal(st.extension.version, '0.1.0');
   assert.equal(st.extension.added_before, true);
@@ -132,6 +132,47 @@ test('bad captures and bad messages do no harm', async () => {
   await assert.rejects(ext({ type: 'save', payload: { site: 'instagram', key: reel.code, items: [{ index: 1, kind: 'video' }], meta: { score: 5 } } }), (e) => e.status === 400 && /category/.test(e.message));
   await assert.rejects(ext({ type: 'resolve', url: 'file:///etc/passwd' }), (e) => e.status === 400);
   assert.deepEqual(await ext({ type: 'queue' }), { jobs: [] });
+});
+
+test('an install id first heard while the separate window is closed is his own Chrome; an old saver needs a reload', async () => {
+  const before = browserStatus();
+  assert.equal(before.extension.where, null);
+  await ext({ type: 'hello', from: 'background', version: '0.1.0', install: 'abc123def456ghi789' });
+  let st = browserStatus();
+  assert.equal(st.extension.where, 'own');
+  assert.equal(st.extension.in_own_chrome, true);
+  assert.equal(st.extension.in_window, false);
+  assert.equal(st.extension.folder_version, manifest.version);
+  assert.equal(st.extension.needs_reload, true); // 0.1.0 is older than the folder's version
+  const saved = JSON.parse(fs.readFileSync(path.join(testCfg.localDir, 'clip_saver.json'), 'utf8'));
+  assert.equal(saved.installs.abc123def456ghi789.where, 'own');
+  await ext({ type: 'hello', from: 'background', version: manifest.version, install: 'abc123def456ghi789' });
+  st = browserStatus();
+  assert.equal(st.extension.needs_reload, false);
+  await ext({ type: 'hello', from: 'background', version: manifest.version, install: '../../../etc' }); // not an id: ignored
+  assert.equal(JSON.parse(fs.readFileSync(path.join(testCfg.localDir, 'clip_saver.json'), 'utf8')).installs['../../../etc'], undefined);
+});
+
+test('versions compare part by part', async () => {
+  const { compareVersions } = await import('../server/collector/api.js');
+  assert.ok(compareVersions('0.1.0', '0.2.0') < 0);
+  assert.ok(compareVersions('0.10.0', '0.9.9') > 0);
+  assert.equal(compareVersions('0.2', '0.2.0'), 0);
+});
+
+test('the S key and the tab are on only on video sites; a toolbar button opens the panel anywhere', () => {
+  const src = fs.readFileSync(path.join(EXT, 'config.js'), 'utf8');
+  const SITES = vm.runInNewContext(`${src}; SS_VIDEO_SITES`);
+  for (const host of ['www.instagram.com', 'instagram.com', 'www.tiktok.com', 'www.youtube.com', 'm.youtube.com', 'x.com', 'twitter.com', 'www.facebook.com', 'old.reddit.com']) assert.ok(SITES.test(host), host);
+  for (const host of ['example.com', 'mail.google.com', 'notyoutube.com.evil.example', 'myinstagram.com']) assert.ok(!SITES.test(host), host);
+  assert.equal(manifest.action.default_title, 'Save clip (Shorts Studio)');
+  assert.equal(manifest.action.default_popup, undefined); // a button, not a popup
+  for (const f of Object.values(manifest.action.default_icon)) assert.ok(fs.existsSync(path.join(EXT, f)), f);
+  const bg = fs.readFileSync(path.join(EXT, 'background.js'), 'utf8');
+  assert.match(bg, /chrome\.action\.onClicked/);
+  const panel = fs.readFileSync(path.join(EXT, 'panel.js'), 'utf8');
+  assert.match(panel, /ON_VIDEO_SITE && \(e\.key === 's'/); // S only on video sites
+  assert.match(panel, /if \(!e\.isTrusted\) return;/); // only keys a person pressed
 });
 
 test('the home page can report which browser it is in', async () => {

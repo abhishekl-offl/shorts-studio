@@ -15,6 +15,8 @@
 //   length      he changed a hold or a text screen          {kind, before, after}
 //   reorder     he changed the clip order                   {from, to}
 //   export      the final cut compared with the first cut   {file, summary}
+//   reaction_add, reaction_replace, reaction_remove, reaction_place, reaction_sound, reaction_box, reaction_time
+//               the same kinds of choice for reactions        {reaction | from, to, place, slot, ...}
 //   undo, redo  he took an edit back, or redid it           {ref: the jid of the judgments it covers}
 // Judgments made by one edit share a `jid`. Judgments that end up undone are left out of learned.json.
 import path from 'node:path';
@@ -65,6 +67,14 @@ export function summarise(all) {
   const finalLevels = {}; // role -> [dB] from exports
   const soundLevels = {}; // file -> [dB] from exports
   const S = (f) => (sounds[f] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
+  const rx = { items: {}, when: {}, place: { over: 0, after: 0 }, sound: { on: 0, off: 0 } };
+  const RI = (id) => (rx.items[id] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
+  const RW = (tags, id, n) => {
+    for (const t of tags || []) {
+      const k = norm(t);
+      (rx.when[k] ||= {})[id] = (rx.when[k][id] || 0) + n;
+    }
+  };
   // what each of his own placings of a sound counted as, per project, latest last (so a delete can take it back)
   const placed = new Map();
   const place = (e, file, count) => {
@@ -103,8 +113,32 @@ export function summarise(all) {
       S(e.sound).added++;
       W(e.slot?.when, e.sound, 1);
       place(e, e.sound, 'added');
+    } else if (e.type === 'reaction_replace') {
+      RI(e.to).picked++;
+      RI(e.from).replaced++;
+      RW(e.slot?.when, e.to, 1);
+      RW(e.slot?.when, e.from, -1);
+      place(e, `rx:${e.to}`, 'picked');
+    } else if (e.type === 'reaction_add' && e.reaction) {
+      RI(e.reaction).added++;
+      RW(e.slot?.when, e.reaction, 1);
+      place(e, `rx:${e.reaction}`, 'added');
+    } else if (e.type === 'reaction_remove' && e.reaction && e.placed_by === 'claude') {
+      RI(e.reaction).removed++;
+      RW(e.slot?.when, e.reaction, -1);
+    } else if (e.type === 'reaction_remove' && e.reaction) {
+      const mine = placed.get(`${e.project}|rx:${e.reaction}`)?.pop();
+      if (mine) {
+        RI(e.reaction)[mine.count]--;
+        RW(mine.when, e.reaction, -1);
+      }
+    } else if (e.type === 'reaction_place' && e.to) {
+      rx.place[e.to] = (rx.place[e.to] || 0) + 1;
+    } else if (e.type === 'reaction_sound') {
+      rx.sound[e.on ? 'on' : 'off']++;
     } else if (e.type === 'export' && e.summary) {
       for (const k of e.summary.kept || []) S(k).kept++;
+      for (const k of e.summary.reactions?.kept || []) RI(k).kept++;
       for (const [role, list] of Object.entries(e.summary.levels || {})) (finalLevels[role] ||= []).push(...list);
       for (const [file, db] of Object.entries(e.summary.sound_levels || {})) (soundLevels[file] ||= []).push(db);
     }
@@ -118,6 +152,7 @@ export function summarise(all) {
     when,
     swaps: [...swaps].map(([k, n]) => ({ from: k.split('>')[0], to: k.split('>')[1], n })).sort((a, b) => b.n - a.n),
     levels: Object.fromEntries(Object.entries(finalLevels).map(([role, list]) => [role, { median_db: median(list), n: list.length }])),
+    reactions: rx,
   };
   return learned;
 }
@@ -160,6 +195,20 @@ export function diffAgainstBaseline(baseline, project) {
     if (it.sound && !it.fit_video && Math.abs(delta) > 0.03) summary.moved.push({ sound: it.sound, delta: Math.round(delta * 1000) / 1000 });
   }
   for (const [id, b] of before) if (!afterIds.has(id) && b.sound) summary.removed.push(b.sound);
+  // reactions: over the picture (reactions track) or after a clip (video track)
+  const reactions = (p) => p.tracks.flatMap((t) => t.items.filter((it) => it.type === 'reaction'));
+  const rb = new Map(reactions(baseline).map((it) => [it.id, it]));
+  const ra = reactions(project);
+  const raIds = new Set(ra.map((it) => it.id));
+  summary.reactions = { kept: [], swapped: [], removed: [], added: [], moved_place: [] };
+  for (const it of ra) {
+    const b = rb.get(it.id);
+    if (!b) summary.reactions.added.push(it.reaction);
+    else if (b.reaction === it.reaction) summary.reactions.kept.push(it.reaction);
+    else summary.reactions.swapped.push({ from: b.reaction, to: it.reaction });
+    if (b && b.place !== it.place) summary.reactions.moved_place.push({ reaction: it.reaction, from: b.place, to: it.place });
+  }
+  for (const [id, b] of rb) if (!raIds.has(id)) summary.reactions.removed.push(b.reaction);
   const vid = (p) => p.tracks.find((t) => t.type === 'video')?.items || [];
   const len = (p) => vid(p).reduce((n, it) => n + (it.type === 'clip' ? it.out - it.in : it.dur), 0);
   summary.length = { first_cut: Math.round(len(baseline) * 100) / 100, final: Math.round(len(project) * 100) / 100 };

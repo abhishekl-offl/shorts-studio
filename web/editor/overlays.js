@@ -1,6 +1,7 @@
-// Everything drawn over the picture: text screens, words over the video, and captions that follow the voice.
-// The editor preview and the export page both call drawOverlays(), so the export matches the preview exactly.
-import { EPS, captionWords, end, videoItemAt } from './model.js';
+// Everything drawn over the picture: text screens, arrows, words over the video, captions that follow the voice,
+// and the channel's own mark. The editor preview and the export page both call drawOverlays(), so the export
+// matches the preview exactly. (Reactions are pictures and videos: the player and ffmpeg place those.)
+import { EPS, arrowAt, captionWords, end, videoItemAt } from './model.js';
 
 /** Looks a text item can have. x, y is the centre of the text block in a 1080 x 1920 frame. */
 export const TEXT_STYLES = {
@@ -11,14 +12,168 @@ export const TEXT_STYLES = {
 };
 
 let fontsPromise = null;
-/** Load the fonts the overlays use. Raleway ships with the app; Apple Chancery is a Mac system font. */
+/** Load the fonts the overlays use. Raleway and Source Serif ship with the app; Apple Chancery is a Mac font. */
 export function loadFonts() {
   fontsPromise ||= (async () => {
-    const face = new FontFace('Raleway', 'url(/editor/fonts/Raleway-400-700-latin.woff2)', { weight: '400 700' });
-    document.fonts.add(await face.load());
-    await Promise.all([document.fonts.load('700 60px Raleway'), document.fonts.load('54px "Apple Chancery"')]);
+    const faces = [
+      new FontFace('Raleway', 'url(/editor/fonts/Raleway-400-700-latin.woff2)', { weight: '400 700' }),
+      new FontFace('Source Serif', 'url(/editor/fonts/SourceSerifPro-600-latin.woff2)', { weight: '600' }),
+    ];
+    for (const f of faces) document.fonts.add(await f.load());
+    await Promise.all([document.fonts.load('700 60px Raleway'), document.fonts.load('600 60px "Source Serif"'), document.fonts.load('54px "Apple Chancery"')]);
   })();
   return fontsPromise;
+}
+
+// ---- the shared layout and the channels' own marks (data/layout.json, data/channels.json) ----
+export const assets = { layout: {}, channels: {}, marks: {} };
+let assetsPromise = null;
+
+/** Load the layout and the channel marks, and take the text looks from the layout. Call once before drawing. */
+export function loadAssets() {
+  assetsPromise ||= (async () => {
+    await loadFonts();
+    const r = await fetch('/api/layout');
+    const { layout, channels } = await r.json();
+    assets.layout = layout || {};
+    assets.channels = channels || {};
+    for (const [id, ch] of Object.entries(assets.channels)) {
+      if (!ch || !ch.mark) continue;
+      const img = new Image();
+      img.src = ch.mark;
+      try {
+        await img.decode();
+        assets.marks[id] = img;
+      } catch {
+        /* drawn without the logo */
+      }
+    }
+    const fromLayout = (key, s) => {
+      const L = assets.layout[key];
+      if (!L) return;
+      Object.assign(s, {
+        ...(L.font ? { family: L.font } : {}),
+        ...(L.weight ? { weight: Math.min(700, L.weight) } : {}),
+        ...(L.size ? { size: L.size } : {}),
+        ...(L.color ? { color: L.color } : {}),
+        ...(L.stroke !== undefined ? { stroke: L.stroke } : {}),
+        ...(L.stroke_w !== undefined ? { strokeW: L.stroke_w } : {}),
+        ...(L.x !== undefined ? { x: L.x } : {}),
+        ...(L.y !== undefined ? { y: L.y } : {}),
+        ...(L.w !== undefined ? { w: L.w } : {}),
+      });
+    };
+    fromLayout('title', TEXT_STYLES.title);
+    fromLayout('rank', TEXT_STYLES.rank);
+    fromLayout('label', TEXT_STYLES.label);
+  })();
+  return assetsPromise;
+}
+
+// ---- arrows ----
+const ARROW = { color: '#FF1F1F', stroke: '#FFFFFF', stroke_w: 10, length: 260, width: 120 };
+
+/** How an arrow looks at time t: it pops in, bobs gently towards what it points at, and fades out. */
+function arrowPhase(it, t) {
+  const u = t - it.start;
+  const k = Math.min(1, u / 0.18);
+  const pop = 1 - (1 - k) ** 3;
+  const alpha = Math.max(0, Math.min(1, (end(it) - t) / 0.12));
+  const bob = it.bob === false ? 0 : ((1 - Math.cos(u * Math.PI * 2 * 1.6)) / 2) * 18; // 0 to 18 px back from the tip
+  return { pop, alpha, bob };
+}
+
+function drawArrow(g, it, t) {
+  const st = { ...ARROW, ...(assets.layout.arrow || {}), ...(it.color ? { color: it.color } : {}) };
+  const p = arrowAt(it, t);
+  const ph = arrowPhase(it, t);
+  const L = st.length * (it.size || 1);
+  const W = st.width * (it.size || 1);
+  const hl = L * 0.44; // head length
+  const hw = W / 2; // head half width
+  const sw = W * 0.2; // shaft half width
+  g.save();
+  g.globalAlpha = ph.alpha;
+  g.translate(p.x, p.y);
+  g.rotate(((p.angle ?? 135) * Math.PI) / 180); // it points along +x: the tip is at the origin
+  g.translate(-ph.bob, 0);
+  g.scale(ph.pop, ph.pop);
+  g.beginPath();
+  g.moveTo(0, 0);
+  g.lineTo(-hl, -hw);
+  g.lineTo(-hl, -sw);
+  g.lineTo(-L, -sw);
+  g.lineTo(-L, sw);
+  g.lineTo(-hl, sw);
+  g.lineTo(-hl, hw);
+  g.closePath();
+  g.lineJoin = 'round';
+  g.shadowColor = 'rgba(0,0,0,0.45)';
+  g.shadowBlur = 18;
+  g.shadowOffsetY = 6;
+  if (st.stroke && st.stroke_w) {
+    g.strokeStyle = st.stroke;
+    g.lineWidth = st.stroke_w * 2; // half of it is hidden under the fill
+    g.stroke();
+    g.shadowColor = 'transparent';
+  }
+  g.fillStyle = st.color;
+  g.fill();
+  g.restore();
+}
+
+// ---- the channel's own mark: its logo and its name as written on the banner ----
+function drawMark(g, project) {
+  const ch = assets.channels?.[project.channel];
+  if (!ch || project.watermark === false) return;
+  const wm = { corner: 'top-left', x: 48, y: 180, h: 64, opacity: 0.85, ...(assets.layout.watermark || {}), ...(project.watermark_pos || {}) };
+  const img = assets.marks[project.channel];
+  const h = wm.h;
+  const oops = ch.style === 'oops';
+  g.save();
+  g.font = oops ? `600 ${Math.round(h * 0.62)}px "Source Serif"` : `700 ${Math.round(h * 0.56)}px Raleway`;
+  g.textBaseline = 'middle';
+  const tw = g.measureText(ch.name).width;
+  const mw = img ? (h * img.width) / img.height : 0;
+  const gap = h * 0.18;
+  const padX = oops ? h * 0.28 : 0;
+  const total = mw + gap + tw + padX * 2;
+  const x = wm.corner.endsWith('right') ? project.width - wm.x - total : wm.x;
+  const y = wm.corner.startsWith('bottom') ? project.height - wm.y - h : wm.y;
+  g.globalAlpha = wm.opacity;
+  if (oops) {
+    // a small cream label like the diary page, so the dark ink reads on any picture
+    g.fillStyle = '#EFE2C4';
+    g.shadowColor = 'rgba(0,0,0,0.35)';
+    g.shadowBlur = 12;
+    g.beginPath();
+    g.roundRect(x, y, total, h, h * 0.22);
+    g.fill();
+    g.shadowColor = 'transparent';
+    if (img) g.drawImage(img, x + padX * 0.6, y + h * 0.08, mw * 0.84, h * 0.84);
+    g.fillStyle = '#26180C';
+    g.fillText(ch.name, x + padX * 0.6 + mw * 0.84 + gap, y + h / 2 + h * 0.03);
+  } else {
+    g.shadowColor = 'rgba(0,0,0,0.55)';
+    g.shadowBlur = 10;
+    if (img) g.drawImage(img, x, y, mw, h);
+    const tx = x + mw + gap;
+    const ty = y + h / 2;
+    g.fillStyle = '#00E5FF';
+    g.fillText(ch.name, tx - 3, ty); // the banner's cyan and pink split
+    g.fillStyle = '#FF2BD6';
+    g.fillText(ch.name, tx + 3, ty);
+    g.shadowColor = 'transparent';
+    g.fillStyle = '#FFFFFF';
+    g.fillText(ch.name, tx, ty);
+  }
+  g.restore();
+}
+
+/** The box the channel mark covers, in frame pixels (for the checks: our own mark is not another creator's). */
+export function markBox(project) {
+  const wm = { corner: 'top-left', x: 48, y: 180, h: 64, ...(assets.layout.watermark || {}), ...(project.watermark_pos || {}) };
+  return { x: wm.corner.endsWith('right') ? project.width - wm.x - wm.h * 6 : wm.x, y: wm.corner.startsWith('bottom') ? project.height - wm.y - wm.h : wm.y, w: wm.h * 6, h: wm.h };
 }
 
 const styleOf = (it, fallback) => {
@@ -226,6 +381,10 @@ export function drawOverlays(g, project, t, rev = 0) {
     drawBlock(g, v.text, st);
   }
   for (const tr of project.tracks) {
+    if (tr.type !== 'graphics' || tr.muted) continue;
+    for (const it of tr.items) if (it.type === 'arrow' && t >= it.start - EPS && t < end(it) - EPS) drawArrow(g, it, t);
+  }
+  for (const tr of project.tracks) {
     if (tr.type !== 'text' || tr.muted) continue;
     for (const it of tr.items) {
       if (t < it.start - EPS || t >= end(it) - EPS) continue;
@@ -234,6 +393,7 @@ export function drawOverlays(g, project, t, rev = 0) {
     }
   }
   if (project.captions?.style === 'diary') drawDiary(g, project, t, rev);
+  drawMark(g, project);
 }
 
 /**
@@ -244,6 +404,15 @@ export function overlayKey(project, t) {
   const parts = [];
   const v = videoItemAt(project, t);
   if (v?.type === 'card') parts.push(`c:${v.id}`);
+  for (const tr of project.tracks) {
+    if (tr.type !== 'graphics' || tr.muted) continue;
+    for (const it of tr.items) {
+      if (it.type !== 'arrow' || t < it.start - EPS || t >= end(it) - EPS) continue;
+      const p = arrowAt(it, t);
+      const ph = arrowPhase(it, t);
+      parts.push(`a:${it.id}:${p.x.toFixed(1)}:${p.y.toFixed(1)}:${(p.angle ?? 0).toFixed(1)}:${ph.pop.toFixed(3)}:${ph.alpha.toFixed(3)}:${ph.bob.toFixed(2)}`);
+    }
+  }
   for (const tr of project.tracks) {
     if (tr.type !== 'text' || tr.muted) continue;
     for (const it of tr.items) {

@@ -1,0 +1,18 @@
+{
+ "note": "Layout of a 1080 x 1920 Short. Safe zones are areas YouTube's own buttons and text cover. First values are common defaults; they are replaced by the research in research/shorts_layout_2026-11-28/REPORT.md.",
+ "frame": { "w": 1080, "h": 1920 },
+ "safe": { "top": 160, "bottom": 400, "left": 40, "right": 150 },
+ "ui_zones": [
+  { "name": "top bar", "x": 0, "y": 0, "w": 1080, "h": 160 },
+  { "name": "title, channel and description", "x": 0, "y": 1520, "w": 1080, "h": 400 },
+  { "name": "like, comment and share buttons", "x": 930, "y": 860, "w": 150, "h": 1060 }
+ ],
+ "clip_area": { "x": 0, "y": 480, "w": 1080, "h": 960 },
+ "title": { "x": 540, "y": 300, "w": 960, "font": "Raleway", "weight": 800, "size": 84, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 12 },
+ "rank": { "x": 90, "y": 560, "size": 150, "font": "Raleway", "weight": 800, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 14 },
+ "label": { "x": 540, "y": 1440, "w": 900, "font": "Raleway", "weight": 700, "size": 60, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 10 },
+ "arrow": { "color": "#FF1F1F", "stroke": "#FFFFFF", "stroke_w": 10, "length": 260, "width": 120 },
+ "watermark": { "corner": "top-left", "x": 48, "y": 180, "h": 64, "opacity": 0.85 },
+ "reaction_over": { "w": 420, "margin": 40, "corner": "top-right" },
+ "reaction_after": { "fit": "blur" }
+}

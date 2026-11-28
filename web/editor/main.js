@@ -2,7 +2,9 @@
 // and the side panel together. Every change to the project goes through beginEdit / draft / commit here.
 import { Inspector } from './inspector.js';
 import * as M from './model.js';
-import { loadFonts } from './overlays.js';
+import { assets, loadAssets } from './overlays.js';
+import { pickPairSound } from './rank.js';
+import { StageEdit } from './stage.js';
 import { Preview } from './preview.js';
 import { Timeline } from './timeline.js';
 
@@ -39,7 +41,10 @@ class App {
     // the id goes into request addresses: take only a plain project name
     if (this.id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(this.id)) this.id = null;
     if (!this.id) return this.listProjects();
-    const [loaded, lib] = await Promise.all([api('GET', `/api/projects/${this.id}`), api('GET', '/api/sounds'), loadFonts()]);
+    const [loaded, lib, rx] = await Promise.all([api('GET', `/api/projects/${this.id}`), api('GET', '/api/sounds'), api('GET', '/api/reactions'), loadAssets()]);
+    M.normalizeProject(loaded.project);
+    this.reactions = rx.items;
+    this.reactionMap = new Map(rx.items.map((r) => [r.id, r]));
     this.sounds = lib.sounds;
     this.soundMap = new Map(lib.sounds.map((s) => [s.file, s]));
     this.cuts = lib.cuts;
@@ -59,6 +64,7 @@ class App {
     this.preview = new Preview({ stage, getState: () => this.state, onTick: (t, playing) => this.tick(t, playing) });
     this.timeline = new Timeline($('#timeline'), this);
     this.inspector = new Inspector($('#inspector'), $('#sounds'), this);
+    this.stageEdit = new StageEdit(stage, this);
     this.layout();
     // keep the whole reel in view until the owner zooms by hand; also covers a pane that opens at zero size
     new ResizeObserver(() => {
@@ -69,7 +75,7 @@ class App {
     this.bindBar();
     this.bindKeys();
     // warm up the sounds so the first play is complete
-    for (const t of loaded.project.tracks) if (t.type === 'audio') for (const it of t.items) this.preview.buffer(it.src).catch(() => {});
+    for (const t of loaded.project.tracks) for (const it of t.items) if (t.type === 'audio' || M.reactionAudio(it)) this.preview.buffer(it.src).catch(() => {});
     // Leaving, reloading or closing: finish the open edit, then send what is not on disk yet, at once.
     window.addEventListener('pagehide', () => {
       this.flushEdit();
@@ -103,6 +109,9 @@ class App {
   sound(file) {
     return this.soundMap.get(file) || null;
   }
+  reaction(id) {
+    return this.reactionMap?.get(id) || null;
+  }
   soundName(file) {
     return this.sound(file)?.name || file;
   }
@@ -128,6 +137,7 @@ class App {
     const { width, height } = this.state.project;
     const k = Math.min((area.clientWidth - 24) / width, (area.clientHeight - 24) / height);
     $('#stage').style.transform = `scale(${k})`;
+    $('#stage').style.setProperty('--inv', String(1 / k)); // handles keep the same size on screen at any zoom
     wrap.style.width = `${width * k}px`;
     wrap.style.height = `${height * k}px`;
     this.timeline?.render();
@@ -135,6 +145,7 @@ class App {
 
   tick(t, playing) {
     this.timeline.setTime(t);
+    this.stageEdit?.update(t);
     if (playing) this.timeline.follow(t);
     const label = `${fmt(t)} / ${fmt(M.totalDuration(this.state.project))}`;
     if (label !== this.lastLabel) $('#time').textContent = this.lastLabel = label;
@@ -377,7 +388,13 @@ class App {
         note(item, track);
         track.items = track.items.filter((x) => x.id !== id);
       }
+      for (const t of p.tracks) {
+        // a reaction's own sound goes with it; a reaction whose sound was deleted no longer points at it
+        t.items = t.items.filter((x) => !(x.pair_of && !M.findItem(p, x.pair_of)));
+        for (const x of t.items) if (x.pair && !M.findItem(p, x.pair)) delete x.pair;
+      }
     });
+    if (f.item.type === 'reaction') events.push({ type: 'reaction_remove', reaction: f.item.reaction, place: f.item.place, placed_by: f.item.slot?.picked_by || 'owner', slot: { when: f.item.slot?.when || [], moment: f.item.slot?.moment || '' } });
     this.state.selected = null;
     this.commit('Delete', () => events);
   }
@@ -511,6 +528,236 @@ class App {
     this.select(id);
   }
 
+  // ---- reactions ----
+  /** A new timeline item for reaction r. Its own sound follows the owner's setting for it (keep, mute, either). */
+  reactionItem(r, { start = 0, place = 'over', dur, slot, box } = {}) {
+    const clip = r.kind === 'clip';
+    const hasAudio = clip && r.has_sound !== 'mute';
+    const sound = clip && hasAudio && (r.audio === 'keep' || (r.audio === 'either' && r.has_sound === 'sound'));
+    // over the picture a see-through clip starts where something shows (some start empty)
+    const lead = clip && place === 'over' && r.alpha ? r.lead || 0 : 0;
+    const length = dur ?? (clip ? Math.min((r.seconds || 2) - lead, place === 'after' ? 6 : 3.5) : place === 'after' ? 1.8 : 1.5);
+    const it = {
+      id: M.newId('r'),
+      type: 'reaction',
+      reaction: r.id,
+      kind: r.kind,
+      src: r.src,
+      ...(r.alpha ? { alpha: r.alpha } : {}),
+      still: r.still,
+      mw: r.width || 1920,
+      mh: r.height || 1080,
+      ...(clip ? { media_dur: r.seconds, media_has_audio: hasAudio } : {}),
+      start,
+      in: lead,
+      dur: Math.round(length * 1000) / 1000,
+      place,
+      sound,
+      gain_db: this.learned?.reactions?.levels?.median_db ?? -3,
+      slot: slot || { when: r.when, moment: '', alts: [], picked_by: 'owner' },
+    };
+    if (place === 'over') it.box = box || this.overBox(r);
+    return it;
+  }
+
+  /** Where a reaction goes over the picture by default: the layout's corner; a green-screen cut-out a bit bigger. */
+  overBox(r, corner) {
+    const b = M.defaultBox(assets.layout, r.width || 1920, r.height || 1080, corner);
+    if (!r.alpha) return b;
+    const w = Math.round(b.w * 1.25);
+    return M.refitBox({ ...b, w, x: b.x - (corner || assets.layout.reaction_over?.corner || 'top-right').endsWith('right') * (w - b.w) }, r.width, r.height);
+  }
+
+  /** Add the best matching sound effect for a silent reaction, starting with it, and link the two. */
+  attachPairSound(p, it) {
+    const r = this.reaction(it.reaction);
+    const s = pickPairSound({ sounds: this.sounds, when: it.slot?.when || r?.when || [], reactionWhen: r?.when || [], learned: this.learned });
+    if (!s) return null;
+    const cut = this.cuts[s.file];
+    const sfx = p.tracks.find((t) => t.type === 'audio' && t.role === 'sfx');
+    const item = {
+      id: M.newId('a'),
+      type: 'audio',
+      sound: s.file,
+      src: `sfx:${s.file}`,
+      srcDur: s.seconds,
+      start: it.start,
+      in: cut ? cut.in : this.leadOf(s),
+      out: cut ? cut.out : s.seconds,
+      ...(cut ? { max_out: cut.out } : {}),
+      gain_db: this.learned?.sounds?.[s.file]?.level_db ?? -6,
+      pair_of: it.id,
+      slot: { when: it.slot?.when || r?.when || [], moment: `The sound for ${r?.name || 'a reaction'}`, alts: [], picked_by: 'claude' },
+    };
+    sfx.items.push(item);
+    it.pair = item.id;
+    return item;
+  }
+
+  dropPairSound(p, it) {
+    if (!it.pair) return;
+    for (const t of p.tracks) t.items = t.items.filter((x) => x.id !== it.pair);
+    delete it.pair;
+  }
+
+  addReaction(rid, place) {
+    const r = this.reaction(rid);
+    if (!r) return;
+    let newId = null;
+    this.edit(
+      'Add reaction',
+      (p) => {
+        const t = this.time();
+        if (place === 'after') {
+          const host = M.videoItemAt(p, t) || M.videoTrack(p).items.at(-1);
+          const it = this.reactionItem(r, { place: 'over', start: host ? M.end(host) - 0.01 : 0 });
+          M.overlayTrack(p).items.push(it);
+          M.switchPlace(p, it.id, 'after', { linked: this.state.linked });
+          if (!it.sound) this.attachPairSound(p, it);
+          newId = it.id;
+        } else {
+          const it = this.reactionItem(r, { place: 'over', start: t });
+          M.overlayTrack(p).items.push(it);
+          if (!it.sound) this.attachPairSound(p, it);
+          newId = it.id;
+        }
+      },
+      () => [{ type: 'reaction_add', reaction: rid, place, at: Math.round(this.time() * 10) / 10, slot: { when: r.when } }],
+    );
+    this.select(newId);
+  }
+
+  /** Swap a reaction: same time, place and size. A silent newcomer gets (or keeps) a matching sound. */
+  swapReactionInto(p, it, rid) {
+    const r = this.reaction(rid);
+    const fresh = this.reactionItem(r, { start: it.start, place: it.place, dur: it.dur, slot: it.slot });
+    const keep = { id: it.id, start: it.start, dur: it.dur, place: it.place, slot: it.slot, pair: it.pair, gain_db: it.gain_db };
+    for (const k of Object.keys(it)) delete it[k];
+    Object.assign(it, fresh, keep); // the caller refits the old box to the new picture's shape
+    return r;
+  }
+
+  replaceReaction(id, rid, meta = {}) {
+    this.endTry();
+    const before = M.findItem(this.state.project, id)?.item;
+    if (!before) return;
+    this.edit(
+      'Swap reaction',
+      (p) => {
+        const it = M.findItem(p, id).item;
+        const oldBox = it.box;
+        this.swapReactionInto(p, it, rid);
+        if (it.place === 'over') it.box = oldBox ? M.refitBox(oldBox, it.mw, it.mh, { w: p.width, h: p.height }) : this.overBox(this.reaction(rid));
+        it.slot = { ...(it.slot || {}), picked_by: 'owner' };
+        // its own sound plays: no paired sound. Silent (a picture, or sound off): keep the paired sound, or pick one.
+        if (it.sound) this.dropPairSound(p, it);
+        else if (!it.pair) this.attachPairSound(p, it);
+      },
+      () => [{ type: 'reaction_replace', from: before.reaction, to: rid, place: before.place, to_tier: meta.tier, to_rank: meta.rank, slot: { when: before.slot?.when || [], moment: before.slot?.moment || '' } }],
+    );
+    this.toast(`Now using ${this.reaction(rid)?.name || rid}.`);
+  }
+
+  /** Play the reel around a reaction with another one in its place, then put the original back. */
+  tryReaction(id, rid) {
+    this.flushEdit();
+    this.endTry();
+    const before = this.state.project;
+    const p = clone(before);
+    const it = M.findItem(p, id).item;
+    const oldBox = it.box;
+    this.swapReactionInto(p, it, rid);
+    if (it.place === 'over') it.box = oldBox ? M.refitBox(oldBox, it.mw, it.mh, { w: p.width, h: p.height }) : this.overBox(this.reaction(rid));
+    if (it.sound) this.dropPairSound(p, it);
+    else if (!it.pair) this.attachPairSound(p, it);
+    this.trying = { before };
+    this.setProject(p);
+    this.preview.play(Math.max(0, it.start - 1.2), M.end(it) + 0.8, () => this.endTry());
+  }
+
+  setReactionPlace(id, place) {
+    const it = M.findItem(this.state.project, id)?.item;
+    if (!it || it.place === place) return;
+    const r = this.reaction(it.reaction);
+    this.edit(
+      place === 'after' ? 'Reaction after the clip' : 'Reaction over the clip',
+      (p) => M.switchPlace(p, id, place, { linked: this.state.linked, box: r ? this.overBox(r) : undefined }),
+      () => [{ type: 'reaction_place', reaction: it.reaction, from: it.place, to: place }],
+    );
+    this.seek(M.findItem(this.state.project, id).item.start + 0.05);
+  }
+
+  setReactionSound(id, on) {
+    const it = M.findItem(this.state.project, id)?.item;
+    if (!it || !!it.sound === on) return;
+    this.edit(
+      on ? 'Reaction sound on' : 'Reaction sound off',
+      (p) => {
+        const x = M.findItem(p, id).item;
+        x.sound = on && !!x.media_has_audio;
+        if (x.sound) this.dropPairSound(p, x);
+        else if (!x.pair) this.attachPairSound(p, x); // a silent reaction gets a matching sound; delete it to keep silence
+      },
+      () => [{ type: 'reaction_sound', reaction: it.reaction, on }],
+    );
+  }
+
+  pairSound(id) {
+    this.edit('Add a sound to the reaction', (p) => {
+      const x = M.findItem(p, id).item;
+      if (!x.pair && !this.attachPairSound(p, x)) this.toast('No sound in your library fits this moment by its tags.');
+    });
+  }
+
+  reactionToCorner(id, corner) {
+    this.edit('Move reaction', (p) => {
+      const x = M.findItem(p, id).item;
+      const r = this.reaction(x.reaction);
+      const b = r ? this.overBox(r, corner) : M.defaultBox(assets.layout, x.mw, x.mh, corner);
+      x.box = { ...b, w: x.box?.w || b.w, h: Math.round(((x.box?.w || b.w) * x.mh) / x.mw) };
+      const fresh = M.defaultBox(assets.layout, x.mw, x.mh, corner);
+      // keep the size, move to the corner
+      x.box.x = corner.endsWith('left') ? fresh.x : p.width - (p.width - fresh.x - fresh.w) - x.box.w;
+      x.box.y = corner.startsWith('top') ? fresh.y : fresh.y + fresh.h - x.box.h;
+    }, () => [{ type: 'reaction_box', reaction: M.findItem(this.state.project, id)?.item.reaction, corner }]);
+  }
+
+  // ---- arrows ----
+  addArrow() {
+    const id = M.newId('g');
+    const t = this.time();
+    const v = M.videoItemAt(this.state.project, t);
+    const until = v ? Math.min(M.end(v), t + 2.5) : t + 2;
+    this.edit('Add arrow', (p) => M.graphicsTrack(p).items.push({ id, type: 'arrow', start: t, dur: Math.max(0.5, until - t), size: 1, keys: [{ t: 0, x: 540, y: 820, angle: 135 }] }), () => [{ type: 'arrow_add', at: Math.round(t * 10) / 10 }]);
+    this.select(id);
+    this.toast('Drag the round handle onto the person. Then press Follow this person.');
+  }
+
+  clearArrowKeys(id) {
+    this.edit('Keep the arrow still', (p) => {
+      const it = M.findItem(p, id).item;
+      const at = M.arrowAt(it, Math.max(it.start, Math.min(M.end(it), this.time())));
+      it.keys = [{ t: 0, x: Math.round(at.x), y: Math.round(at.y), angle: Math.round(at.angle) }];
+    });
+  }
+
+  /** Ask the server to follow the person under the arrow's tip through the clip, from the arrow's first moment. */
+  async trackArrow(id) {
+    this.flushEdit();
+    await this.saveNow();
+    this.toast('Following the person. This takes a few seconds.');
+    try {
+      const r = await api('POST', `/api/projects/${this.id}/track`, { arrow: id, from: this.time() });
+      this.edit('Follow the person', (p) => {
+        const it = M.findItem(p, id)?.item;
+        if (it) it.keys = r.keys;
+      }, () => [{ type: 'arrow_track', keys: r.keys.length }]);
+      this.toast(r.lost ? `Followed until ${r.lost.toFixed(1)} s, then lost the person. Drag the tip there to correct it.` : `Done: ${r.keys.length} positions. Drag the tip at any moment to correct it.`);
+    } catch (err) {
+      this.toast(`Could not follow: ${err.message}`);
+    }
+  }
+
   addText() {
     const id = M.newId('t');
     this.edit('Add text', (p) => p.tracks.find((t) => t.type === 'text').items.push({ id, type: 'text', start: this.time(), dur: 2, text: 'New text', style: 'label' }));
@@ -558,6 +805,7 @@ class App {
     };
     $('#add-text').onclick = () => this.addText();
     $('#add-card').onclick = () => this.addCard();
+    $('#add-arrow').onclick = () => this.addArrow();
     $('#export').onclick = () => this.export();
     this.updateBar();
   }
@@ -627,6 +875,21 @@ class App {
     setTimeout(() => el.remove(), action ? 7000 : 2600);
   }
 
+  /** Measured checks of the latest export: gaps, silence, loudness, other creators' marks, text under YouTube's buttons. */
+  async checkVideo(box, btn) {
+    btn.disabled = true;
+    box.textContent = 'Checking. This takes a little while.';
+    try {
+      const r = await api('POST', '/api/qc/check', { project: this.id });
+      const list = (title, items, cls) => (items?.length ? `<h3 style="margin-top:10px">${title}</h3><ul class="${cls}">${items.map((x) => `<li>${String(x.message || x).replace(/</g, '&lt;')}</li>`).join('')}</ul>` : '');
+      box.innerHTML = `<p><b>${r.hard_fails?.length ? 'Fix before posting' : 'No problems found'}</b>${r.measures?.lufs != null ? ` <span class="muted">Loudness ${r.measures.lufs.toFixed(1)} LUFS, ${r.measures.seconds?.toFixed?.(1) ?? ''} s</span>` : ''}</p>${list('Must fix', r.hard_fails, 'bad')}${list('Worth a look', r.warnings, '')}${list('For information', r.info, 'muted')}`;
+    } catch (err) {
+      box.textContent = err.message.includes('Not found') ? 'The checks are not installed yet.' : `Could not check: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   // ---- export ----
   async export() {
     this.flushEdit();
@@ -645,10 +908,11 @@ class App {
         modal.querySelector('#x-note').textContent = `${Math.round(s.progress * 100)}%`;
         if (s.state === 'failed') throw new Error(s.error);
         if (s.state === 'done') {
-          modal.innerHTML = `<div class="card modal-box"><h2>Exported</h2><p class="muted small" id="x-name"></p><video controls src="/api/exports/${job}/video"></video><div class="row" style="margin-top:12px"><button class="btn primary" id="x-reveal">Show in Finder</button><button class="btn" id="x-close">Close</button></div></div>`;
+          modal.innerHTML = `<div class="card modal-box"><h2>Exported</h2><p class="muted small" id="x-name"></p><video controls src="/api/exports/${job}/video"></video><div class="row" style="margin-top:12px"><button class="btn primary" id="x-reveal">Show in Finder</button><button class="btn" id="x-check">Check it</button><button class="btn" id="x-close">Close</button></div><div id="x-report" class="small"></div></div>`;
           modal.querySelector('#x-name').textContent = s.name;
           modal.querySelector('#x-reveal').onclick = () => api('POST', `/api/exports/${job}/reveal`);
           modal.querySelector('#x-close').onclick = () => (modal.hidden = true);
+          modal.querySelector('#x-check').onclick = () => this.checkVideo(modal.querySelector('#x-report'), modal.querySelector('#x-check'));
           return;
         }
       }

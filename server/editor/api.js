@@ -4,14 +4,18 @@ import path from 'node:path';
 import { cfg, resolveSrc } from '../lib/config.js';
 import { ffmpeg, probe, run } from '../lib/ff.js';
 import { HttpError, sendFile } from '../lib/http.js';
+import { readJson } from '../lib/store.js';
 import { addJudgments, diffAgainstBaseline, loadLearned } from './learn.js';
 import { getJob, pushFrame, startExport } from './export.js';
-import { ensureBaseline, listProjects, loadBaseline, loadProject, saveProject, snapshot, srcInfo } from './projects.js';
+import { createProject, ensureBaseline, listProjects, loadBaseline, loadProject, saveProject, snapshot, srcInfo } from './projects.js';
 import { cacheDir, keyFor, peaks } from './peaks.js';
+import { loadReactions, warmReactionLeads } from './reactions.js';
+import { trackArrow } from './track.js';
 import { loadCuts, loadSounds, saveCut, warmLeads } from './sounds.js';
 
 export async function register(app) {
   warmLeads(); // measured in the background; sounds gain a `lead` as they are done
+  warmReactionLeads(); // the same for see-through reaction clips that start empty
 
   app.get('/api/projects', () => listProjects());
 
@@ -19,6 +23,20 @@ export async function register(app) {
     const project = loadProject(params.id);
     ensureBaseline(params.id);
     return { project, srcInfo: await srcInfo(project) };
+  });
+
+  // Start a reel from clips picked in the clip library: {name, format, channel, clips: [ids in order]}
+  app.post('/api/projects', async (req, res, { json }) => {
+    const body = await json();
+    const clips = Array.isArray(body.clips) ? body.clips.map(String).slice(0, 60) : [];
+    const project = await createProject({ name: String(body.name || '').slice(0, 80) || 'New reel', format: body.format === 'oops_diary' ? 'oops_diary' : 'ranking', channel: body.channel === 'oops' ? 'oops' : 'unreal', clips });
+    return { id: project.id, url: `/editor/?p=${encodeURIComponent(project.id)}`, seconds: project.tracks[0].items.reduce((n, it) => n + it.out - it.in, 0) };
+  });
+
+  // Follow the person under an arrow's tip through its clip: {arrow, from} -> {keys, lost}
+  app.post('/api/projects/:id/track', async (req, res, { params, json }) => {
+    const body = await json();
+    return trackArrow(loadProject(params.id), String(body.arrow || ''), Number(body.from));
   });
 
   app.put('/api/projects/:id', async (req, res, { params, json }) => {
@@ -52,6 +70,9 @@ export async function register(app) {
   app.get('/api/peaks', async (req, res, { query }) => peaks(resolveSrc(query.p || '')));
 
   app.get('/api/sounds', () => ({ ...loadSounds(), cuts: loadCuts(), learned: loadLearned() }));
+  app.get('/api/reactions', () => loadReactions());
+  // the shared layout (safe zones, clip area, text, arrow, watermark) and the channels' own marks
+  app.get('/api/layout', () => ({ layout: readJson(path.join(cfg.dataDir, 'layout.json'), {}), channels: readJson(path.join(cfg.dataDir, 'channels.json'), {}) }));
 
   app.put('/api/cuts/:file', async (req, res, { params, json }) => {
     const body = await json();

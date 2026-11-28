@@ -1,4 +1,5 @@
-// Clip library page: browse saved clips, change their labels, and add a clip from a pasted link.
+// Clip library page: browse saved clips, change their labels, give details to clips added by hand, see which clips
+// carry someone else's watermark, add a clip from a pasted link, and pick clips to start a reel.
 
 const $ = (s) => document.querySelector(s);
 
@@ -27,9 +28,11 @@ async function api(method, url, body) {
 const clock = (s) => (s == null ? '' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
 const tidyTag = (t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase().slice(0, 40);
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const fileName = (rel) => String(rel || '').split('/').pop();
 
-const S = { clips: [], cats: [], scoreMax: 10, tags: [], f: { cat: '', tag: '', min: 0, q: '', sort: 'new' } };
+const S = { clips: [], cats: [], scoreMax: 10, tags: [], selecting: false, picked: [], f: { cat: '', tag: '', min: 0, mark: '', q: '', sort: 'new' } };
 const catName = (id) => S.cats.find((c) => c.id === id)?.name || 'No category';
+const byId = (id) => S.clips.find((c) => c.id === id);
 
 let toastTimer;
 function toast(text, kind = 'good') {
@@ -38,13 +41,44 @@ function toast(text, kind = 'good') {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => document.querySelector('.toast')?.remove(), kind === 'bad' ? 6000 : 2600);
 }
+async function copyText(text, said) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(said || 'Copied.');
+  } catch {
+    toast('Could not copy. Select the text and copy it by hand.', 'bad');
+  }
+}
+
+// ---------------------------------------------------------------- watermark labels
+/** {state, short, long} for a clip's watermark check. state: none, found, unsure, checking, unchecked. */
+function markLabel(c) {
+  const wm = c.watermark;
+  const what = (wm?.items || [])
+    .filter((i) => i.kind !== 'caption')
+    .map((i) => (i.kind === 'logo' ? 'a small logo' : i.text))
+    .filter(Boolean);
+  const mine = wm?.by === 'owner';
+  if (!wm || wm.status === 'unchecked') return { state: 'unchecked', short: 'Not checked', long: wm?.error ? `Not checked yet (the last try failed: ${wm.error})` : 'Not checked yet. It is checked in the background.' };
+  if (wm.status === 'checking') return { state: 'checking', short: 'Checking', long: 'Checking for watermarks now.' };
+  if (wm.status === 'none') return { state: 'none', short: mine ? 'No watermark (you said)' : 'No watermark', long: mine ? 'You said it has no watermark.' : 'No watermark found.' };
+  if (wm.status === 'found') {
+    const list = what.length ? what.join(', ') : '';
+    return { state: 'found', short: mine ? 'Watermark (you said)' : `Watermark${list ? `: ${list}` : ''}`, long: mine ? `You said it has a watermark.${list ? ` The check saw: ${list}.` : ''}` : `Watermark: ${(wm.items || []).filter((i) => i.kind !== 'caption').map((i) => (i.kind === 'logo' ? `a small logo (${i.where})` : `${i.text} (${i.where})`)).join('; ')}` };
+  }
+  return { state: 'unsure', short: 'Maybe a watermark', long: `Maybe a watermark: ${(wm.items || []).map((i) => (i.kind === 'logo' ? `a small logo (${i.where})` : `${i.text} (${i.where})`)).join('; ')}. Have a look and tell it yes or no.` };
+}
+const markGroup = (c) => {
+  const s = markLabel(c).state;
+  return s === 'checking' ? 'unchecked' : s;
+};
 
 // ---------------------------------------------------------------- the label form (category, tags, score, note)
 function labelForm(start, { note = false } = {}) {
   const v = { category: start.category || null, tags: [...(start.tags || [])], score: start.score || null, note: start.note || '' };
   const catsHead = h('h3', { text: 'Category' });
   const catsEl = h('div', { class: 'cats' });
-  const input = h('input', { type: 'text', placeholder: 'Type a tag, then Enter', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', placeholder: 'Type a tag, then Enter', autocomplete: 'off', spellcheck: 'false', 'data-tags': '1' });
   const tagBox = h('div', { class: 'tagbox', onclick: () => input.focus() }, input);
   const sugg = h('div', { class: 'sugg' });
   const scoreHead = h('h3', { text: 'Score' });
@@ -52,19 +86,23 @@ function labelForm(start, { note = false } = {}) {
   const noteEl = note ? h('textarea', { class: 'input', rows: '2', placeholder: 'A note for yourself' }) : null;
   if (noteEl) noteEl.value = v.note;
 
+  const setCategory = (id) => {
+    v.category = id;
+    catsHead.classList.remove('miss');
+    drawCats();
+  };
+  const setScore = (n) => {
+    v.score = n;
+    scoreHead.classList.remove('miss');
+    drawScores();
+  };
   const drawCats = () =>
     catsEl.replaceChildren(
-      ...S.cats.map((c) =>
-        h('button', { type: 'button', class: `chip${v.category === c.id ? ' on' : ''}`, title: c.hint || '', onclick: () => ((v.category = c.id), catsHead.classList.remove('miss'), drawCats()) }, c.name),
-      ),
+      ...S.cats.map((c) => h('button', { type: 'button', class: `chip${v.category === c.id ? ' on' : ''}`, title: c.hint || '', onclick: () => setCategory(c.id) }, c.key ? h('kbd', { text: c.key }) : null, c.name)),
     );
   const drawScores = () => {
     scoresEl.style.gridTemplateColumns = `repeat(${S.scoreMax}, 1fr)`;
-    scoresEl.replaceChildren(
-      ...Array.from({ length: S.scoreMax }, (_, i) =>
-        h('button', { type: 'button', class: `btn${v.score === i + 1 ? ' on' : ''}`, text: String(i + 1), onclick: () => ((v.score = i + 1), scoreHead.classList.remove('miss'), drawScores()) }),
-      ),
-    );
+    scoresEl.replaceChildren(...Array.from({ length: S.scoreMax }, (_, i) => h('button', { type: 'button', class: `btn${v.score === i + 1 ? ' on' : ''}`, text: String(i + 1), onclick: () => setScore(i + 1) })));
   };
   const drawSugg = () => {
     const typed = tidyTag(input.value);
@@ -87,8 +125,9 @@ function labelForm(start, { note = false } = {}) {
   }
   input.addEventListener('input', drawSugg);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ',') {
+    if (e.key === ',' || (e.key === 'Enter' && tidyTag(input.value))) {
       e.preventDefault();
+      e.stopPropagation(); // Enter with a word adds the tag; Enter on an empty box saves (handled by the window)
       add(input.value);
     } else if (e.key === 'Backspace' && !input.value && v.tags.length) {
       v.tags.pop();
@@ -101,6 +140,9 @@ function labelForm(start, { note = false } = {}) {
 
   return {
     el: h('div', {}, catsHead, catsEl, h('h3', { text: 'Tags' }), tagBox, sugg, scoreHead, scoresEl, noteEl ? h('h3', { text: 'Note' }) : null, noteEl),
+    setCategory,
+    setScore,
+    focusTags: () => input.focus(),
     /** The labels as they stand, or null (with the missing part marked) if category or score is not set. */
     read() {
       if (tidyTag(input.value)) add(input.value);
@@ -112,16 +154,58 @@ function labelForm(start, { note = false } = {}) {
   };
 }
 
+/**
+ * The same keys as the Save clip panel, while a label form is on screen: a letter picks the category, 1 to 9 and 0
+ * pick the score, / goes to the tags box, Enter saves. Typing in a box is left alone.
+ */
+let formKeys = null;
+function useFormKeys(form, onEnter) {
+  formKeys = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    const t = e.target;
+    const typing = t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !t.dataset.tags) || t.isContentEditable);
+    const inTags = t?.dataset?.tags;
+    if (typing) return;
+    if (e.key === 'Enter') {
+      if (t?.tagName === 'BUTTON' || t?.tagName === 'A') return; // a focused button gets its own click
+      e.preventDefault();
+      return onEnter();
+    }
+    if (inTags) return;
+    if (e.key === '/') {
+      e.preventDefault();
+      return form.focusTags();
+    }
+    if (/^[0-9]$/.test(e.key)) {
+      const n = e.key === '0' ? 10 : Number(e.key);
+      if (n <= S.scoreMax) {
+        e.preventDefault();
+        form.setScore(n);
+      }
+      return;
+    }
+    const cat = e.key.length === 1 && S.cats.find((c) => c.key === e.key.toLowerCase());
+    if (cat) {
+      e.preventDefault();
+      form.setCategory(cat.id);
+    }
+  };
+}
+addEventListener('keydown', (e) => {
+  if (!modal.hidden && formKeys) formKeys(e);
+});
+
 // ---------------------------------------------------------------- filters and grid
 function shown() {
-  const { cat, tag, min, q, sort } = S.f;
+  const { cat, tag, min, mark, q, sort } = S.f;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = S.clips.filter((c) => {
     if (cat && c.category !== cat) return false;
     if (tag && !(c.tags || []).includes(tag)) return false;
     if (min && (c.score || 0) < min) return false;
+    if (mark && markGroup(c) !== mark) return false;
     if (!words.length) return true;
-    const hay = [c.source?.username, c.source?.caption, c.note, catName(c.category), ...(c.tags || [])].join(' ').toLowerCase();
+    const hay = [c.id, fileName(c.file), c.source?.username, c.source?.caption, c.note, catName(c.category), ...(c.tags || [])].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   });
   const by = {
@@ -141,40 +225,118 @@ function drawFilters() {
   fill($('#f-cat'), [['', `All categories (${S.clips.length})`], ...S.cats.map((c) => [c.id, `${c.name} (${count((x) => x.category === c.id)})`])], S.f.cat);
   fill($('#f-tag'), [['', 'All tags'], ...S.tags.map((t) => [t.tag, `${t.tag} (${t.count})`])], S.f.tag);
   fill($('#f-min'), [['', 'Any score'], ...Array.from({ length: S.scoreMax - 1 }, (_, i) => S.scoreMax - i).map((n) => [String(n), n === S.scoreMax ? `${n} only` : `${n} and up`])], S.f.min || '');
+  fill(
+    $('#f-mark'),
+    [
+      ['', 'Any watermark state'],
+      ['none', `No watermark (${count((c) => markGroup(c) === 'none')})`],
+      ['found', `Has a watermark (${count((c) => markGroup(c) === 'found')})`],
+      ['unsure', `Maybe a watermark (${count((c) => markGroup(c) === 'unsure')})`],
+      ['unchecked', `Not checked yet (${count((c) => markGroup(c) === 'unchecked')})`],
+    ],
+    S.f.mark,
+  );
+}
+
+function card(c) {
+  const mark = markLabel(c);
+  const pickNo = S.picked.indexOf(c.id) + 1;
+  const open = () => (S.selecting ? togglePick(c) : openClip(c));
+  return h(
+    'div',
+    {
+      class: `clip${pickNo ? ' sel' : ''}${c.missing ? ' gone' : ''}`,
+      role: 'button',
+      tabindex: '0',
+      title: S.selecting ? (pickNo ? 'Click to take it out' : 'Click to add it to the reel') : 'Open',
+      onclick: open,
+      onkeydown: (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+          e.preventDefault();
+          open();
+        }
+      },
+    },
+    h(
+      'div',
+      { class: 'pic' },
+      c.thumb_url ? h('img', { src: c.thumb_url, alt: '', loading: 'lazy' }) : null,
+      c.score ? h('span', { class: 'badge score', text: String(c.score) }) : null,
+      c.media?.duration ? h('span', { class: 'badge len', text: clock(c.media.duration) }) : null,
+      h('span', { class: `badge mark ${mark.state}`, title: mark.long, text: mark.short }),
+      pickNo ? h('span', { class: 'pickno', text: String(pickNo) }) : S.selecting ? h('span', { class: 'pickno empty' }) : null,
+      c.needs_details ? h('span', { class: 'flag', text: 'Needs details' }) : null,
+      c.missing ? h('span', { class: 'flag gone', text: 'File missing' }) : null,
+    ),
+    h(
+      'div',
+      { class: 'meta' },
+      h('div', { class: 'cat', text: c.category ? catName(c.category) : 'No category yet' }),
+      h('div', { class: 'who', text: c.source?.username ? `@${c.source.username}` : c.origin === 'added_by_hand' ? fileName(c.file) : c.source?.site || '' }),
+      h('div', { class: 'tags', text: (c.tags || []).join(', ') }),
+      h(
+        'div',
+        { class: 'idrow' },
+        h('code', { text: c.id, title: 'The clip id. Use it when you ask Claude for a reel.' }),
+        h('button', {
+          type: 'button',
+          class: 'copy',
+          text: 'Copy',
+          title: 'Copy the clip id',
+          onclick: (e) => {
+            e.stopPropagation();
+            copyText(c.id, `Copied ${c.id}`);
+          },
+        }),
+      ),
+    ),
+  );
 }
 
 function drawGrid() {
   const list = shown();
   $('#count').textContent = list.length === S.clips.length ? `${list.length} ${list.length === 1 ? 'clip' : 'clips'}` : `${list.length} of ${S.clips.length} clips`;
-  $('#grid').replaceChildren(
-    ...list.map((c) =>
-      h(
-        'button',
-        { class: 'clip', onclick: () => openClip(c) },
-        h(
-          'div',
-          { class: 'pic' },
-          c.thumb_url ? h('img', { src: c.thumb_url, alt: '', loading: 'lazy' }) : null,
-          c.score ? h('span', { class: 'badge score', text: String(c.score) }) : null,
-          c.media?.duration ? h('span', { class: 'badge len', text: clock(c.media.duration) }) : null,
-        ),
-        h('div', { class: 'meta' }, h('div', { class: 'cat', text: catName(c.category) }), h('div', { class: 'who', text: c.source?.username ? `@${c.source.username}` : c.source?.site || '' }), h('div', { class: 'tags', text: (c.tags || []).join(', ') })),
-      ),
-    ),
-  );
+  $('#grid').replaceChildren(...list.map(card));
+  $('#grid').classList.toggle('selecting', S.selecting);
   const empty = $('#empty');
   empty.hidden = list.length > 0;
-  empty.textContent = S.clips.length ? 'No clips match these filters.' : 'No clips yet. Open the clip browser from the home page, find a clip and press S. Or paste a link above.';
+  empty.textContent = S.clips.length ? 'No clips match these filters.' : 'No clips yet. Press S on a clip while you browse (see the home page), paste a link above, or drop a video into the clip folder.';
+  drawNeeds();
+  drawPickbar();
 }
 
+function drawNeeds() {
+  const need = S.clips.filter((c) => c.needs_details && !c.missing);
+  $('#needs').hidden = !need.length;
+  $('#needs-text').textContent = need.length === 1 ? '1 clip needs details: a category and a score.' : `${need.length} clips need details: a category and a score.`;
+}
+
+const SIG = (list) => list.map((c) => [c.id, c.updated_at, c.watermark?.status, c.watermark?.by, c.missing ? 1 : 0, c.needs_details ? 1 : 0].join(':')).join('|');
+let lastSig = '';
 async function load() {
   const [cats, clips, tags] = await Promise.all([api('GET', '/api/categories'), api('GET', '/api/clips'), api('GET', '/api/tags')]);
   S.cats = cats.categories || [];
   S.scoreMax = cats.score_max || 10;
   S.clips = clips.clips || [];
   S.tags = tags.tags || [];
+  S.picked = S.picked.filter((id) => byId(id) && !byId(id).missing);
+  lastSig = SIG(S.clips);
   drawFilters();
   drawGrid();
+}
+
+// New files in the folder, finished checks and the like show up by themselves.
+async function poll() {
+  try {
+    const st = await api('GET', '/api/library/status');
+    const c = st.checks || {};
+    $('#checks').textContent = c.running ? `Checking for watermarks${c.waiting ? ` (${c.waiting + 1} to go)` : ''}.` : '';
+    if (!modal.hidden || document.hidden) return;
+    const { clips } = await api('GET', '/api/clips');
+    if (SIG(clips) !== lastSig) await load();
+  } catch {
+    /* Shorts Studio stopped: the next poll tries again */
+  }
 }
 
 // ---------------------------------------------------------------- windows on top of the page
@@ -182,6 +344,7 @@ const modal = $('#modal');
 function closeModal() {
   modal.hidden = true;
   modal.replaceChildren();
+  formKeys = null;
 }
 modal.addEventListener('click', (e) => {
   if (e.target === modal) closeModal();
@@ -190,11 +353,77 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !modal.hidden) closeModal();
 });
 
+function preview(c) {
+  if (c.missing) return h('div', { class: 'gone-box', text: `The file is missing: ${fileName(c.file)} is not in the clip folder any more. Put it back with the same name and it comes back here.` });
+  const isImage = /\.(jpe?g|png)$/i.test(c.file);
+  return isImage ? h('img', { src: c.media_url, alt: '', style: 'width:100%;border-radius:8px' }) : h('video', { src: c.media_url, controls: true, loop: true, autoplay: true, playsinline: true });
+}
+
+function markSection(c, after) {
+  const mark = markLabel(c);
+  const set = async (answer) => {
+    try {
+      await api('PATCH', `/api/clips/${encodeURIComponent(c.id)}`, { watermark: answer });
+      toast(answer === 'auto' ? 'The check decides again.' : 'Saved.');
+      await load();
+      after(byId(c.id));
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  const mine = c.watermark?.by === 'owner';
+  return h(
+    'div',
+    { class: 'marks' },
+    h('h3', { text: 'Watermark' }),
+    h('div', { class: `marktext ${mark.state}`, text: mark.long }),
+    c.watermark?.file_changed_at && mine ? h('div', { class: 'facts', text: 'You answered this before the file was changed.' }) : null,
+    h(
+      'div',
+      { class: 'row wrap' },
+      h('button', { type: 'button', class: `btn small${mine && c.watermark.status === 'found' ? ' on' : ''}`, text: 'Yes, it has a watermark', onclick: () => set('yes') }),
+      h('button', { type: 'button', class: `btn small${mine && c.watermark.status === 'none' ? ' on' : ''}`, text: 'No watermark', onclick: () => set('no') }),
+      mine ? h('button', { type: 'button', class: 'btn small ghost', text: 'Let the check decide', onclick: () => set('auto') }) : null,
+      c.missing
+        ? null
+        : h('button', {
+            type: 'button',
+            class: 'btn small ghost',
+            text: 'Check again',
+            onclick: async () => {
+              try {
+                await api('POST', `/api/clips/${encodeURIComponent(c.id)}/check`);
+                toast('Checking. It takes a few seconds.');
+                setTimeout(async () => {
+                  await load();
+                  if (!modal.hidden) after(byId(c.id));
+                }, 6000);
+              } catch (err) {
+                toast(err.message, 'bad');
+              }
+            },
+          }),
+    ),
+  );
+}
+
 function openClip(c) {
+  if (!c) return closeModal();
   const form = labelForm(c, { note: true });
   const src = c.source || {};
   const m = c.media || {};
-  const isImage = /\.jpe?g$/i.test(c.file);
+  const save = async () => {
+    const labels = form.read();
+    if (!labels) return toast('Pick a category and a score first.', 'bad');
+    try {
+      await api('PATCH', `/api/clips/${encodeURIComponent(c.id)}`, labels);
+      closeModal();
+      toast('Saved.');
+      await load();
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
   const trashBtn = h('button', {
     class: 'btn danger',
     text: 'Move to trash',
@@ -218,43 +447,218 @@ function openClip(c) {
     h(
       'div',
       { class: 'sheet' },
-      isImage ? h('img', { src: c.media_url, alt: '', style: 'width:100%;border-radius:8px' }) : h('video', { src: c.media_url, controls: true, loop: true, autoplay: true, playsinline: true }),
+      preview(c),
       h(
         'div',
         { class: 'side' },
-        h('h2', { text: src.username ? `@${src.username}` : src.site || c.id }),
-        h('div', { class: 'facts', text: [src.site, src.of > 1 ? `item ${src.item} of ${src.of}` : '', clock(m.duration), m.width ? `${m.width} x ${m.height}` : '', m.bytes ? `${(m.bytes / 1048576).toFixed(1)} MB` : '', `saved ${day(c.saved_at)}`].filter(Boolean).join(' · ') }),
+        h('h2', { text: src.username ? `@${src.username}` : c.origin === 'added_by_hand' ? fileName(c.file) : src.site || c.id }),
+        h('div', { class: 'facts' }, h('code', { text: c.id }), ' ', h('button', { type: 'button', class: 'copy', text: 'Copy id', onclick: () => copyText(c.id, `Copied ${c.id}`) })),
+        h('div', { class: 'facts', text: [c.origin === 'added_by_hand' ? 'added to the folder by hand' : src.site, src.of > 1 ? `item ${src.item} of ${src.of}` : '', clock(m.duration), m.width ? `${m.width} x ${m.height}` : '', m.bytes ? `${(m.bytes / 1048576).toFixed(1)} MB` : '', `saved ${day(c.saved_at)}`, c.file_changed_at ? `file changed ${day(c.file_changed_at)}` : ''].filter(Boolean).join(' · ') }),
         src.url ? h('div', { class: 'facts' }, h('a', { href: src.url, target: '_blank', rel: 'noreferrer', text: 'Open the original post' })) : null,
         src.caption ? h('div', { class: 'facts', text: src.caption.replace(/\s+/g, ' ').slice(0, 220) }) : null,
+        markSection(c, openClip),
         form.el,
         h(
           'div',
           { class: 'buttons row wrap' },
-          h('button', {
-            class: 'btn primary',
-            text: 'Save changes',
-            onclick: async () => {
-              const labels = form.read();
-              if (!labels) return toast('Pick a category and a score first.', 'bad');
-              try {
-                await api('PATCH', `/api/clips/${encodeURIComponent(c.id)}`, labels);
-                closeModal();
-                toast('Saved.');
-                await load();
-              } catch (err) {
-                toast(err.message, 'bad');
-              }
-            },
-          }),
-          h('button', { class: 'btn', text: 'Show in Finder', onclick: () => api('POST', '/api/reveal', { id: c.id }).catch((err) => toast(err.message, 'bad')) }),
+          h('button', { class: 'btn primary', text: 'Save changes', onclick: save }),
+          c.missing ? null : h('button', { class: 'btn', text: 'Show in Finder', onclick: () => api('POST', '/api/reveal', { id: c.id }).catch((err) => toast(err.message, 'bad')) }),
           trashBtn,
           h('button', { class: 'btn ghost', text: 'Close', onclick: closeModal }),
         ),
+        h('div', { class: 'hint', text: 'Keys: a letter picks the category, 1 to 9 and 0 pick the score, / goes to tags, Enter saves, Esc closes.' }),
       ),
     ),
   );
+  useFormKeys(form, save);
   modal.hidden = false;
 }
+
+// ---------------------------------------------------------------- clips that need details (dropped in by hand)
+function openDetails(ids, i = 0) {
+  const list = ids.filter((id) => byId(id)?.needs_details && !byId(id)?.missing);
+  if (!list.length) {
+    closeModal();
+    return toast('All clips have their details.');
+  }
+  const k = Math.min(i, list.length - 1);
+  const c = byId(list[k]);
+  const form = labelForm(c);
+  const save = async () => {
+    const labels = form.read();
+    if (!labels) return toast('Pick a category and a score first.', 'bad');
+    try {
+      await api('PATCH', `/api/clips/${encodeURIComponent(c.id)}`, labels);
+      await load();
+      toast('Saved.');
+      openDetails(list, k); // the saved one drops out of the list, so the same place is the next clip
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  modal.replaceChildren(
+    h(
+      'div',
+      { class: 'sheet' },
+      preview(c),
+      h(
+        'div',
+        { class: 'side' },
+        h('h2', { text: `Add details (${k + 1} of ${list.length})` }),
+        h('div', { class: 'facts', text: `${fileName(c.file)} · ${clock(c.media?.duration)}${c.media?.width ? ` · ${c.media.width} x ${c.media.height}` : ''}` }),
+        h('div', { class: 'facts' }, h('code', { text: c.id }), ' ', h('button', { type: 'button', class: 'copy', text: 'Copy id', onclick: () => copyText(c.id, `Copied ${c.id}`) })),
+        h('div', { class: `marktext ${markLabel(c).state}`, text: markLabel(c).long }),
+        form.el,
+        h(
+          'div',
+          { class: 'buttons row wrap' },
+          h('button', { class: 'btn primary', text: list.length > 1 ? 'Save and next' : 'Save', onclick: save }),
+          list.length > 1 ? h('button', { class: 'btn', text: 'Skip', onclick: () => openDetails(list, (k + 1) % list.length) }) : null,
+          h('button', { class: 'btn ghost', text: 'Close', onclick: closeModal }),
+        ),
+        h('div', { class: 'hint', text: 'Keys: a letter picks the category, 1 to 9 and 0 pick the score, / goes to tags, Enter saves, Esc closes.' }),
+      ),
+    ),
+  );
+  useFormKeys(form, save);
+  modal.hidden = false;
+}
+$('#needs-go').addEventListener('click', () => openDetails(S.clips.filter((c) => c.needs_details && !c.missing).map((c) => c.id)));
+
+// ---------------------------------------------------------------- picking clips for a reel
+function togglePick(c) {
+  if (c.missing) return toast('The file for this clip is missing.', 'bad');
+  const i = S.picked.indexOf(c.id);
+  if (i >= 0) S.picked.splice(i, 1);
+  else S.picked.push(c.id);
+  drawGrid();
+}
+function setSelecting(on) {
+  S.selecting = on;
+  if (!on) S.picked = [];
+  $('#select').classList.toggle('on', on);
+  $('#select').textContent = on ? 'Selecting: click clips in order' : 'Select clips to make a reel';
+  drawGrid();
+}
+function drawPickbar() {
+  const bar = $('#pickbar');
+  bar.hidden = !S.selecting;
+  const n = S.picked.length;
+  $('#pick-text').textContent = n ? `${n} ${n === 1 ? 'clip' : 'clips'} picked (${clock(S.picked.reduce((t, id) => t + (byId(id)?.media?.duration || 0), 0))} in all). The numbers show the order.` : 'Click clips in the order you want them in the reel.';
+  $('#pick-make').disabled = !n;
+  document.body.classList.toggle('with-pickbar', S.selecting);
+}
+$('#select').addEventListener('click', () => setSelecting(!S.selecting));
+$('#pick-clear').addEventListener('click', () => ((S.picked = []), drawGrid()));
+$('#pick-done').addEventListener('click', () => setSelecting(false));
+$('#pick-make').addEventListener('click', () => openMakeReel());
+
+const CHANNELS = [
+  ['unreal', 'Unreal Shorts TV', 'ranking'],
+  ['oops', 'Oops Diary', 'oops_diary'],
+];
+const FORMATS = [
+  ['ranking', 'Ranking'],
+  ['oops_diary', 'Narrated diary'],
+];
+
+function openMakeReel() {
+  const v = { name: '', channel: 'unreal', format: 'ranking' };
+  const name = h('input', { class: 'input', type: 'text', placeholder: 'For example: Wildest cooking fails', maxlength: '80' });
+  const chans = h('div', { class: 'row wrap' });
+  const forms = h('div', { class: 'row wrap' });
+  const order = h('div', { class: 'order' });
+  const draw = () => {
+    chans.replaceChildren(...CHANNELS.map(([id, label, fmt]) => h('button', { type: 'button', class: `chip${v.channel === id ? ' on' : ''}`, text: label, onclick: () => ((v.channel = id), (v.format = fmt), draw()) })));
+    forms.replaceChildren(...FORMATS.map(([id, label]) => h('button', { type: 'button', class: `chip${v.format === id ? ' on' : ''}`, text: label, onclick: () => ((v.format = id), draw()) })));
+    order.replaceChildren(
+      ...S.picked.map((id, i) => {
+        const c = byId(id);
+        return h(
+          'div',
+          { class: 'orow' },
+          h('span', { class: 'n', text: String(i + 1) }),
+          c?.thumb_url ? h('img', { src: c.thumb_url, alt: '' }) : null,
+          h('span', { class: 'what', text: `${c ? (c.category ? catName(c.category) : 'No category') : ''} · ${id} · ${clock(c?.media?.duration)}` }),
+          h('button', { type: 'button', class: 'btn small ghost', text: '↑', title: 'Earlier', disabled: i === 0, onclick: () => (S.picked.splice(i - 1, 0, S.picked.splice(i, 1)[0]), draw(), drawGrid()) }),
+          h('button', { type: 'button', class: 'btn small ghost', text: '↓', title: 'Later', disabled: i === S.picked.length - 1, onclick: () => (S.picked.splice(i + 1, 0, S.picked.splice(i, 1)[0]), draw(), drawGrid()) }),
+          h('button', { type: 'button', class: 'btn small ghost', text: '×', title: 'Take it out', onclick: () => (S.picked.splice(i, 1), drawGrid(), S.picked.length ? draw() : closeModal()) }),
+        );
+      }),
+    );
+  };
+  draw();
+  const go = h('button', {
+    class: 'btn primary',
+    text: 'Make the reel',
+    onclick: async () => {
+      go.disabled = true;
+      try {
+        const r = await api('POST', '/api/projects', { name: name.value.trim() || 'New reel', channel: v.channel, format: v.format, clips: [...S.picked] });
+        const ids = [...S.picked];
+        setSelecting(false);
+        showMade(r, ids);
+      } catch (err) {
+        toast(err.message, 'bad');
+        go.disabled = false;
+      }
+    },
+  });
+  modal.replaceChildren(
+    h(
+      'div',
+      { class: 'sheet narrow' },
+      h(
+        'div',
+        { class: 'side' },
+        h('h2', { text: 'Make a reel' }),
+        h('label', { class: 'field' }, h('span', { text: 'Name' }), name),
+        h('h3', { text: 'Channel' }),
+        chans,
+        h('h3', { text: 'Format' }),
+        forms,
+        h('h3', { text: 'Clips, in this order' }),
+        order,
+        h('div', { class: 'buttons row wrap' }, go, h('button', { class: 'btn ghost', text: 'Cancel', onclick: closeModal })),
+      ),
+    ),
+  );
+  formKeys = null;
+  modal.hidden = false;
+  name.focus();
+}
+
+function showMade(r, ids) {
+  const ask = `Build the first cut of ${r.id} (clips: ${ids.join(', ')})`;
+  modal.replaceChildren(
+    h(
+      'div',
+      { class: 'sheet narrow' },
+      h(
+        'div',
+        { class: 'side' },
+        h('h2', { text: 'Reel started' }),
+        h('p', { class: 'facts', text: `${r.id}: ${ids.length} ${ids.length === 1 ? 'clip' : 'clips'}, ${clock(r.seconds)} before trimming.` }),
+        h('h3', { text: 'Next: ask Claude in the chat to build the first cut' }),
+        h('p', { class: 'small muted', text: 'Claude picks the reactions, sounds, text and arrows, then you change what you like in the editor. Copy this and paste it into the chat:' }),
+        h('div', { class: 'askbox' }, h('code', { text: ask }), h('button', { type: 'button', class: 'btn small primary', text: 'Copy', onclick: () => copyText(ask, 'Copied. Paste it into the chat with Claude.') })),
+        h('div', { class: 'buttons row wrap' }, h('a', { class: 'btn', href: r.url, text: 'Open the editor' }), h('button', { class: 'btn ghost', text: 'Close', onclick: closeModal })),
+      ),
+    ),
+  );
+  formKeys = null;
+  modal.hidden = false;
+}
+
+// ---------------------------------------------------------------- the clip folder
+$('#open-folder').addEventListener('click', async () => {
+  try {
+    await api('POST', '/api/library/open-folder');
+    toast('The clip folder is open in Finder. Drop a video in and it shows up here.');
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+});
 
 /** What a pasted link turned out to hold: pick items, label them, download. */
 function openFound({ media, saved }) {
@@ -280,6 +684,31 @@ function openFound({ media, saved }) {
     );
   drawPicks();
   const many = items.length > 1 || items[0]?.kind === 'image';
+  const download = async () => {
+    const labels = form.read();
+    picksHead.classList.toggle('miss', !picked.size);
+    if (!picked.size) return toast('Tick at least one item.', 'bad');
+    if (!labels) return toast('Pick a category and a score first.', 'bad');
+    try {
+      await api('POST', '/api/save', {
+        site: media.site,
+        key: media.key,
+        url: media.url,
+        username: media.username,
+        caption: media.caption,
+        taken_at: media.taken_at,
+        of: items.length,
+        items: items.filter((it) => picked.has(it.index)).map((it) => ({ index: it.index, kind: it.kind, url: it.url, via: it.via })),
+        meta: labels,
+      });
+      closeModal();
+      $('#link').value = '';
+      toast('Saved. Downloading now.');
+      watchQueue();
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
   modal.replaceChildren(
     h(
       'div',
@@ -293,43 +722,11 @@ function openFound({ media, saved }) {
         many ? picksHead : null,
         many ? picks : null,
         form.el,
-        h(
-          'div',
-          { class: 'buttons row wrap' },
-          h('button', {
-            class: 'btn primary',
-            text: 'Download',
-            onclick: async () => {
-              const labels = form.read();
-              picksHead.classList.toggle('miss', !picked.size);
-              if (!picked.size) return toast('Tick at least one item.', 'bad');
-              if (!labels) return toast('Pick a category and a score first.', 'bad');
-              try {
-                await api('POST', '/api/save', {
-                  site: media.site,
-                  key: media.key,
-                  url: media.url,
-                  username: media.username,
-                  caption: media.caption,
-                  taken_at: media.taken_at,
-                  of: items.length,
-                  items: items.filter((it) => picked.has(it.index)).map((it) => ({ index: it.index, kind: it.kind, url: it.url, via: it.via })),
-                  meta: labels,
-                });
-                closeModal();
-                $('#link').value = '';
-                toast('Saved. Downloading now.');
-                watchQueue();
-              } catch (err) {
-                toast(err.message, 'bad');
-              }
-            },
-          }),
-          h('button', { class: 'btn ghost', text: 'Cancel', onclick: closeModal }),
-        ),
+        h('div', { class: 'buttons row wrap' }, h('button', { class: 'btn primary', text: 'Download', onclick: download }), h('button', { class: 'btn ghost', text: 'Cancel', onclick: closeModal })),
       ),
     ),
   );
+  useFormKeys(form, download);
   modal.hidden = false;
 }
 
@@ -377,11 +774,15 @@ async function watchQueue() {
   }
 }
 
-for (const [id, key, num] of [['#f-cat', 'cat'], ['#f-tag', 'tag'], ['#f-min', 'min', true], ['#f-sort', 'sort']]) {
+for (const [id, key, num] of [['#f-cat', 'cat'], ['#f-tag', 'tag'], ['#f-min', 'min', true], ['#f-mark', 'mark'], ['#f-sort', 'sort']]) {
   $(id).addEventListener('change', (e) => ((S.f[key] = num ? Number(e.target.value) || 0 : e.target.value), drawGrid()));
 }
 $('#f-q').addEventListener('input', (e) => ((S.f.q = e.target.value), drawGrid()));
 
 load()
-  .then(watchQueue)
+  .then(() => {
+    watchQueue();
+    setInterval(poll, 4000);
+    poll();
+  })
   .catch((err) => toast(err.message, 'bad'));

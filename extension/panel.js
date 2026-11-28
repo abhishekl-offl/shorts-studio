@@ -3,8 +3,10 @@
 // reads the address and what is on screen, and talks only to Shorts Studio on this computer (through the
 // extension's background part).
 //
-// Keys: S opens the panel. Inside it: a letter picks the category, 1 to 9 and 0 pick the score, / goes to the
-// tags box, Enter downloads, Esc closes. While the panel has focus no key reaches the page.
+// Keys: S opens the panel (on video sites: Instagram, TikTok, YouTube, X, Facebook, Reddit). On any other site the
+// panel stays out of the way and the clip saver's toolbar button opens it. Inside it: a letter picks the category,
+// 1 to 9 and 0 pick the score, / goes to the tags box, Enter downloads, Esc closes. While the panel has focus no key
+// reaches the page.
 (() => {
   'use strict';
   if (window.top !== window || globalThis.__ssPanel) return;
@@ -14,6 +16,9 @@
   globalThis.__ssPanel = true;
 
   const IS_IG = /(^|\.)instagram\.com$/.test(location.hostname);
+  // On video sites the S key and the small tab are on. Elsewhere nothing is drawn and nothing is sent to Shorts
+  // Studio until the toolbar button is pressed.
+  const ON_VIDEO_SITE = typeof SS_VIDEO_SITES === 'object' && SS_VIDEO_SITES.test(location.hostname);
   const MENTIONS_MEDIA = /"(video_versions|image_versions2|carousel_media|video_url|display_url|edge_sidecar_to_children)"/;
 
   // ---------------------------------------------------------------- talking to Shorts Studio
@@ -314,7 +319,7 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
   function renderTab() {
     const active = S.jobs.filter((j) => j.state === 'waiting' || j.state === 'downloading').length;
     const saved = S.peek?.saved > 0;
-    tabEl.className = `tab${S.open ? ' hidden' : ''}${S.failed ? ' failed' : saved ? ' saved' : S.peek?.captured ? ' ready' : ''}`;
+    tabEl.className = `tab${S.open || !ON_VIDEO_SITE ? ' hidden' : ''}${S.failed ? ' failed' : saved ? ' saved' : S.peek?.captured ? ' ready' : ''}`;
     tabLabel.textContent = saved ? 'Saved' : IS_IG ? 'Save clip' : 'Save video';
     tabCount.textContent = active ? `${active} ↓` : '';
     tabCount.classList.toggle('hidden', !active);
@@ -691,8 +696,8 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     const inside = inPanel(e);
     if (inside) e.stopImmediatePropagation(); // the page never hears keys pressed in the panel
     if (!inside) {
-      // From the page we take one key only: S opens the panel.
-      if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && hostEl && !typingInPage(e)) {
+      // From the page we take one key only, and only on video sites: S opens the panel.
+      if (ON_VIDEO_SITE && (e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && hostEl && !typingInPage(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         openPanel();
@@ -793,7 +798,10 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     });
   }
 
+  let started = false;
   function start() {
+    if (started) return;
+    started = true;
     build();
     render();
     hello().then(render, () => {}); // if Shorts Studio is off, pressing S tries again and says so
@@ -801,6 +809,19 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     tick();
     setInterval(tick, 400);
   }
+
+  // The toolbar button (sent by the clip saver's background part): open or close the panel, on any site.
+  chrome.runtime.onMessage.addListener((m, sender, reply) => {
+    if (sender.id !== chrome.runtime.id || sender.tab || !m || m.type !== 'toggle-panel') return;
+    const go = () => {
+      start();
+      if (S.open) closePanel();
+      else openPanel();
+    };
+    if (document.readyState === 'loading' || !document.documentElement) document.addEventListener('DOMContentLoaded', go, { once: true });
+    else go();
+    reply({ ok: true }); // so the button knows this page has the panel
+  });
 
   // What tests and debugging read. Lives in the panel's own script world: the page cannot reach it.
   globalThis.__ssDebug = () => ({
@@ -820,6 +841,8 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
     items_at: itemsEl ? [...itemsEl.children].map((b) => ((r) => [r.x + r.width / 2, r.y + r.height / 2])(b.getBoundingClientRect())) : [],
   });
 
-  if (document.readyState === 'loading' || !document.documentElement) document.addEventListener('DOMContentLoaded', start, { once: true });
-  else start();
+  if (ON_VIDEO_SITE) {
+    if (document.readyState === 'loading' || !document.documentElement) document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
+  }
 })();
