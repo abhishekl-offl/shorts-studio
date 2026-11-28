@@ -9,7 +9,7 @@
 // Plan: { id, name, format: "ranking", channel: "unreal", title,
 //   entries: [{ clip, in, out, label, line: { text, at, dur? }, muted?, top?: true (keep the top of a tall clip),
 //     freeze?: { at, dur, push?: { center: [x, y], zoom } },
-//     sounds?: [{ file? | when: [...], at, gain_db?, moment, by?: "owner" }],
+//     sounds?: [{ file? | when: [...], at, gain_db?, len? (seconds to play, faded out), moment, by?: "owner" }],
 //     cutaway?: { when: [...], dur, moment } }],
 //   arrow?: { entry, from, to, x, y, angle },
 //   intro?: { entry, at, blur?, voice? } }  (a clip of this Short, fully blurred, under his voice line and the riser;
@@ -141,7 +141,8 @@ for (const x of entries) {
 // ---- words: the title, teaser labels (in the list), our own line after each payoff ----
 p.ranking = { title: plan.title, style: 'list', count: 'down' };
 const rl = { y0: 790, gap: 125, size: 72, ...(layout.rank_list || {}) };
-const lineY = Math.min(1430, Math.round(rl.y0 + (entries.length - 1) * rl.gap + rl.size * 0.65 + 30 + 40)); // just under the list
+const rows = Math.max(1, ...M.rankEntries(p).map((r) => r.n)); // the list has a row per number, also the one never reached
+const lineY = Math.min(1430, Math.round(rl.y0 + (rows - 1) * rl.gap + rl.size * 0.65 + 30 + 40)); // just under the list
 for (const [i, x] of entries.entries()) {
   if (!x.e.line) continue;
   const from = x.reel(x.e.line.at);
@@ -172,8 +173,16 @@ function soundItem(s, { start, gain_db, slot, ...more }) {
 {
   // music: the one he named, else his default track (QKThr), from where it really plays, clean end for the loop
   const pick = plan.music?.file ? namedSound(plan.music.file, 'Music under the whole Short', 'owner') : chooseSound('music', plan.music?.when || ['Default background music', 'Default track', 'Slow background music'], 'His default track under the whole Short');
-  // it comes in with the first clip when there is an intro (the voice and the riser carry the intro)
-  music.push(soundItem(pick.best, { start: intro ? intro.dur : 0, gain_db: plan.music?.gain_db ?? -15, slot: pick.slot, fit_video: true, fade_out: 0.06 }));
+  // it comes in with the first clip when there is an intro (the voice and the riser carry the intro), and plays again
+  // from its start, with a short crossfade, when the track is shorter than the Short (QKThr in the library is 17.7 s)
+  const total = M.totalDuration(p);
+  const fade = 0.3;
+  for (let start = intro ? intro.dur : 0, n = 0; start < total - 0.5; n++) {
+    const it = soundItem(pick.best, { start: r3(start), gain_db: plan.music?.gain_db ?? -15, slot: pick.slot, fade_out: fade, ...(n ? { fade_in: fade } : {}) });
+    music.push(it);
+    start += it.out - it.in - fade;
+  }
+  Object.assign(music[music.length - 1], { fit_video: true, fade_out: 0.06 }); // the last one ends with the Short, clean for the loop
 }
 if (intro) {
   if (plan.intro.voice) p.tracks.find((t) => t.id === 'voice').items.push({ id: 'v_intro', type: 'audio', src: plan.intro.voice, start: 0.12, in: 0, out: r3(intro.voice.duration), gain_db: 0, slot: { when: [], moment: 'The intro line in the narration voice', alts: [], picked_by: 'owner' } });
@@ -190,7 +199,9 @@ if (plan.transition !== false) {
 for (const x of entries) {
   for (const s of x.e.sounds || []) {
     const pick = s.file ? namedSound(s.file, s.moment, s.by || 'owner') : chooseSound('sfx', s.when, s.moment, s.by || 'claude');
-    sfx.push(soundItem(pick.best, { start: x.reel(s.at), gain_db: s.gain_db ?? -6, slot: pick.slot, fade_out: s.fade_out ?? 0.15 }));
+    const item = soundItem(pick.best, { start: x.reel(s.at), gain_db: s.gain_db ?? -6, slot: pick.slot, fade_out: s.fade_out ?? (s.len ? 0.3 : 0.15) });
+    if (s.len) item.out = r3(Math.min(item.out, item.in + s.len)); // shorter, so it does not run into the next moment
+    sfx.push(item);
   }
 }
 
