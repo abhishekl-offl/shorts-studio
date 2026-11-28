@@ -35,14 +35,14 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 const PLAN = [
   {
     clip: 'ig_CZFIfykIpHl', in: 0.5, out: 4.5, label: 'The toss', label_src: 2.5, muted: true, // its own sound may be a song (review v2)
-    joke: { text: 'Gravity *1*, omelette *0*', src: 2.6 },
+    joke: { text: 'Even the *handle* gave up', src: 2.6 }, // the pan comes off its handle at the toss (review v3)
     freeze: { src: 1.4, dur: 0.35, push: { center: [540, 450], zoom: 0.8 } }, // the omelette leaves the pan
     hit: { src: 2.15, when: ['Fall', 'Crash'], moment: 'The pan and the omelette hit the floor' },
   },
   {
     clip: 'ig_Dca4OM5smvy', in: 3.0, out: 7.8, label: 'Pancake launch', label_src: 5.75,
     joke: { text: 'He *offered* to help', src: 5.85 },
-    freeze: { src: 4.9, dur: 0.35 }, // the pancake in the air (shown whole: no push-in, nothing cropped)
+    freeze: { src: 4.8, dur: 0.35 }, // the pancake in the air beside the pan (shown whole: no push-in, nothing cropped)
     hit: { src: 5.7, when: ['Impact', 'Fall'], moment: 'The pancake lands on the floor' },
   },
   {
@@ -85,15 +85,19 @@ for (const [i, plan] of PLAN.entries()) {
     }
     video.push({ id: `${base.id}_hold`, type: 'freeze', src: base.src, at: fz.src, dur: fz.dur, start: r3(at), ...(base.fit ? { fit: base.fit } : {}), ...(view ? { view } : {}) });
     at += fz.dur;
-    part(fz.src, plan.out, { id: `${base.id}b`, entry: false, label: `${base.label} (after the hold)` });
+    // after a push-in the clip eases back out from the same framing, so the picture does not snap
+    part(fz.src, plan.out, { id: `${base.id}b`, entry: false, label: `${base.label} (after the hold)`, ...(view ? { view: { from: view.to, to: view.from } } : {}) });
   }
   const reel = (src) => r3(start + (src - plan.in) + (fz && src >= fz.src ? fz.dur : 0));
   item.label_at = r3(reel(plan.label_src) - start);
   entries.push({ plan, item, start, end: at, reel });
 }
+// our line sits just under the rank list, inside the area viewers watch (above y 1248) when the list is short
+const rl = { y0: 790, gap: 125, size: 72, y_last_max: 1290, ...(layout.rank_list || {}) };
+const lineY = Math.min(1430, Math.round(rl.y0 + (entries.length - 1) * rl.gap + rl.size * 0.65 + 30 + 40));
 for (const [i, e] of entries.entries()) {
   const from = e.reel(e.plan.joke.src);
-  text.push({ id: `t_joke${i + 1}`, type: 'text', start: from, dur: r3(e.plan.joke.dur ?? e.end - from), text: e.plan.joke.text, style: 'label' });
+  text.push({ id: `t_joke${i + 1}`, type: 'text', start: from, dur: r3(e.plan.joke.dur ?? e.end - from), text: e.plan.joke.text, style: 'label', y: lineY });
 }
 p.ranking = { title: 'Worst *kitchen fails*, ranked', style: 'list', count: 'down' };
 const sfx = p.tracks.find((t) => t.id === 'sfx').items;
@@ -110,7 +114,7 @@ function chooseSound(kind, when, moment) {
 }
 function soundItem(s, { start, gain_db, slot, ...more }) {
   const cut = cuts[s.file];
-  const lead = s.kind === 'sfx' && s.lead && s.lead < s.seconds - 0.1 ? s.lead : 0;
+  const lead = s.lead && s.lead < s.seconds - 0.1 ? s.lead : 0; // music too: skip a quiet fade-in
   return { id: M.newId('a'), type: 'audio', sound: s.file, src: `sfx:${s.file}`, srcDur: s.seconds, start: r3(start), in: cut ? cut.in : lead, out: cut ? cut.out : s.seconds, ...(cut ? { max_out: cut.out } : {}), gain_db: s.level_db ?? gain_db, slot, ...more };
 }
 
@@ -123,7 +127,8 @@ function soundItem(s, { start, gain_db, slot, ...more }) {
   } catch {
     pick = chooseSound('music', ['Fun fails', 'Fun time', 'Medium paced background music'], 'Music under the whole ranking: light, funny, medium pace');
   }
-  music.push(soundItem(pick.best, { start: 0, gain_db: -15, slot: pick.slot, fit_video: true, fade_out: 0.25 }));
+  // it starts where the track is really playing (QKThr fades in for 0.69 s), and stops clean so the loop does not dip
+  music.push(soundItem(pick.best, { start: 0, gain_db: -15, slot: pick.slot, fit_video: true, fade_out: 0.06 }));
 }
 // into each next entry: the metallic riser, ending on the cut (his transition between entries, 28 Nov 2026)
 {
@@ -172,18 +177,13 @@ const picked = [];
 // the arrow: on the dish in #1 just before it tips, from the right so it stays clear of the band. The dish sinks
 // as she pulls it out, so the arrow ends before its tip would reach the rank list (Aura's arrows show 0.4 to 1 s).
 const one = entries[2];
-const arrowStart = one.reel(7.3);
-const arrow = { id: 'g_arrow', type: 'arrow', start: arrowStart, dur: r3(one.reel(8.3) - arrowStart), size: 1, keys: [{ t: 0, x: 600, y: 640, angle: 160 }] };
+const arrowStart = one.reel(8.0); // the dish tips at about 8.57 s in the source: in 0.5 s before, out as it goes (review v3)
+const arrow = { id: 'g_arrow', type: 'arrow', start: arrowStart, dur: r3(one.reel(8.6) - arrowStart), size: 1, keys: [{ t: 0, x: 600, y: 700, angle: 160 }] };
 M.graphicsTrack(p).items.push(arrow);
 saveProject(ID, p);
 try {
   const r = await trackArrow(p, 'g_arrow', arrowStart);
   arrow.keys = r.keys;
-  const into = r.keys.find((k) => k.y > (layout.rank_list?.y0 ?? 790) - 40);
-  if (into && into.t >= 0.4) {
-    arrow.dur = r3(into.t);
-    arrow.keys = r.keys.filter((k) => k.t <= into.t);
-  }
   console.log(`arrow: ${arrow.start} s for ${arrow.dur} s, ${arrow.keys.length} positions${r.lost ? `, lost at ${r.lost.toFixed(2)} s` : ''}`);
 } catch (err) {
   console.log(`arrow tracking failed: ${err.message}`);

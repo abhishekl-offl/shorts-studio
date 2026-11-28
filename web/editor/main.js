@@ -448,9 +448,9 @@ class App {
     if (edge === 'l') this.seek(M.findItem(this.state.project, id).item.start);
   }
 
-  /** Where a sound effect really starts: playing from here puts its attack on the moment it is placed at. */
+  /** Where a sound really starts: an effect's attack lands on the moment it is placed at; music skips a quiet fade-in. */
   leadOf(s) {
-    return s.kind === 'sfx' && s.lead && s.lead < s.seconds - 0.1 ? s.lead : 0;
+    return s.lead && s.lead < s.seconds - 0.1 ? s.lead : 0;
   }
 
   /** Put `file` in an audio item, with its saved cut and at about the loudness of the sound it replaces. */

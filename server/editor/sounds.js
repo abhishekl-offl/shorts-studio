@@ -39,14 +39,17 @@ export function loadSounds() {
   return cache.data;
 }
 
-const leads = new Map(); // file -> seconds of near silence before the sound starts
+const leads = new Map(); // file -> seconds of near silence (or a quiet fade-in) before the sound really starts
 let warming = null;
 
-/** Measure every sound effect's lead-in once (cached on disk by the waveform cache). Safe to call often. */
+/**
+ * Measure every sound's lead-in once (cached on disk by the waveform cache). Safe to call often. Music too: a track
+ * that fades in would otherwise leave the first moments of a Short nearly silent (review of the kitchen demo v3).
+ */
 export function warmLeads() {
   warming ||= (async () => {
     for (const s of loadSounds().sounds) {
-      if (s.kind !== 'sfx' || leads.has(s.file)) continue;
+      if (leads.has(s.file)) continue;
       try {
         leads.set(s.file, leadOf(await peaks(path.join(cfg.sfxLibrary, 'sounds', s.file))));
         s.lead = leads.get(s.file);
@@ -77,6 +80,6 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 export function cutFor(sound, cuts = loadCuts()) {
   const c = cuts[sound.file];
   if (c) return { in: c.in, out: c.out, saved: true };
-  const lead = sound.kind === 'sfx' && sound.lead < sound.seconds - 0.1 ? sound.lead || 0 : 0;
+  const lead = sound.lead < sound.seconds - 0.1 ? sound.lead || 0 : 0;
   return { in: lead, out: sound.seconds, saved: false };
 }
