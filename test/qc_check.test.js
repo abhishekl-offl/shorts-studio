@@ -76,7 +76,7 @@ test('boxes for words, reactions and arrows', () => {
     tracks: [
       { type: 'text', items: [{ text: 'Down here', start: 2, style: 'label', y: 1700 }] },
       { type: 'overlay', items: [{ type: 'reaction', start: 5, box: { x: 900, y: 1000, w: 180, h: 120 }, name: 'Confused cat' }] },
-      { type: 'graphics', items: [{ type: 'arrow', start: 1, keys: [{ t: 0, x: 540, y: 900 }, { t: 1, x: 1000, y: 1200 }], size: 200 }] },
+      { type: 'graphics', items: [{ type: 'arrow', start: 1, keys: [{ t: 0, x: 540, y: 900 }, { t: 1, x: 1000, y: 1200 }], size: 1 }] }, // size is a scale: 1 is normal
       { type: 'text', muted: true, items: [{ text: 'Off', start: 0, y: 1800 }] },
     ],
     captions: { style: 'diary' },

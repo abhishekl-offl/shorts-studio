@@ -108,7 +108,7 @@ function greyFrames({ w = 96, h = 160, n = 16, logo = true, still = false }) {
   };
 }
 
-test('a logo that stays put over a changing picture is found; a still picture gives nothing', () => {
+test('a logo that stays put is found over a changing picture and in the corner of a still one; a still picture without one gives nothing', () => {
   const moving = staticRegions(greyFrames({}));
   assert.equal(moving.still_scene, false);
   assert.equal(moving.regions.length, 1);
@@ -123,5 +123,7 @@ test('a logo that stays put over a changing picture is found; a still picture gi
   assert.equal(noLogo.regions.length, 0);
   const still = staticRegions(greyFrames({ still: true }));
   assert.equal(still.still_scene, true);
-  assert.equal(still.regions.length, 0);
+  assert.equal(still.regions.length, 1); // tucked into the corner and standing out: a maybe, not "No watermark"
+  assert.equal(judgeMarks([], still).status, 'unsure');
+  assert.equal(staticRegions(greyFrames({ still: true, logo: false })).regions.length, 0);
 });
