@@ -6,9 +6,9 @@ Two tools for making Shorts, running on this Mac only:
 2. **Reel editor.** Claude builds the first cut of a reel. You change anything on a timeline, swap sounds, and export. What you change is remembered, so the next first cut is closer to your taste.
 
 ## Start
-Double-click **Start Shorts Studio.command**. A Terminal window opens (keep it open) and Shorts Studio opens as a tab in your Chrome: http://127.0.0.1:4777/
+Double-click **Start Shorts Studio.command**. It runs quietly in the background (no window to keep open) and opens as a tab in your Chrome. After that, open http://127.0.0.1:4777/ in any Chrome window you like.
 
-Close the Terminal window to stop.
+To stop it, double-click **Stop Shorts Studio.command** (or just restart the Mac).
 
 ## How to make a video
 1. **Collect clips**: on a clip you like, press **S**, pick a category and a score, press **Enter**.

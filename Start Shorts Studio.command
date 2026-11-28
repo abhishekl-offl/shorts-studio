@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Double-click to start Shorts Studio. Keep this window open while you use it; close it to stop.
+# Double-click to start Shorts Studio. It runs quietly in the background (no window to keep open) and opens in
+# Chrome. Open http://127.0.0.1:4777/ in any Chrome window after that. "Stop Shorts Studio.command" stops it.
 cd "$(dirname "$0")"
 if ! command -v node >/dev/null 2>&1; then
   export NVM_DIR="$HOME/.nvm"
@@ -13,10 +14,24 @@ fi
 URL="http://127.0.0.1:4777/"
 # a tab in the Chrome you already use (falls back to the default browser if Chrome is not installed)
 show() { open -a "Google Chrome" "$URL" 2>/dev/null || open "$URL"; }
+# close this Terminal window once the script has finished (so nothing is left open)
+tidy() { (sleep 0.6; osascript -e 'tell application "Terminal" to close (every window whose name contains "Start Shorts Studio")' >/dev/null 2>&1) & disown; }
 if curl -s -o /dev/null "$URL"; then
   echo "Shorts Studio is already running. Opening it."
   show
+  tidy
   exit 0
 fi
-( sleep 1.2; show ) &
-exec node server/index.js
+mkdir -p local
+nohup node server/index.js >> local/server.log 2>&1 &
+echo $! > local/server.pid
+disown
+for i in {1..40}; do curl -s -o /dev/null "$URL" && break; sleep 0.25; done
+if ! curl -s -o /dev/null "$URL"; then
+  echo "Shorts Studio did not start. The last lines of local/server.log:"
+  tail -n 15 local/server.log
+  read -r "?Press Return to close."
+  exit 1
+fi
+show
+tidy
