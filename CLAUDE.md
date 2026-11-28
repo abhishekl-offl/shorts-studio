@@ -41,6 +41,14 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 - **Our mark** sits near the bottom of the clip, translucent (60%), just above YouTube's title area.
 - **Title** 68 px (Aura's measured size). The 9 shortlisted channels are approved for a later study; his own channel count stays small for now.
 
+## The rules from the million-view hits
+`research/shorts_layout_2026-11-28/TOP_VIDEOS_LESSONS.md` section 6 holds 47 first-cut rules from the hits of Aura Shorts, ShiverGecko, Xavero Ranks and LevRanks (outliers only), each with its numbers and where it goes in a plan file. Apply them to every first cut. His own decisions above win where they differ: about 32 s or longer (the hits run 20 to 30 s), the blurred intro with a voice line (LevRanks' hits do the same), the extra number never reached, and the sounds he names. The ones to remember:
+- The opener moves on frame 0 and surprises by 2.6 s; #1 is the biggest payoff; later entries a little shorter; hard cuts; something new every 3 to 4 s.
+- Freezes on the peak, 0.4 to 1.2 s with a push-in of 1.3 to 2.2 times (zoom 0.77 to 0.45), one long freeze of 1.7 to 2.4 s with one sting per Short.
+- 2 to 6 short voice bites from the library by their tags: overconfidence 1 to 2 s before the fail ("I got this"), a launch bite, a "no" bite after the hit; a hit sound on every impact; music to the last frame.
+- End on the #1 payoff and cut 0.5 to 0.7 s after the last beat: no outro, no subscribe card.
+- Never: wrong numbers on purpose, fake rules for likes, another creator's handle on screen, AI clips passed off as real (tick YouTube's synthetic box), slow motion.
+
 ## Building a first cut (what "make me a reel" means)
 1. **Find the clips.** Read `../clip_library/clips.json` and filter by category, tags and score. When he refers to clips by description, this file is how you know which he means.
 2. **Watch them** before deciding anything: contact sheets and the exact frame of each key moment (the channel's usual practice).
