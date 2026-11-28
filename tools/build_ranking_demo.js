@@ -47,7 +47,7 @@ const PLAN = [
   },
   {
     clip: 'ig_Dd3nGVlCVxX', in: 7.2, out: 10.5, label: 'Oven door landing', label_src: 9.8, // the dish tips at 8.4 s
-    joke: { text: 'Served *on the oven door*', src: 9.85, dur: 2.2 }, // runs into the punchline
+    joke: { text: 'Served *on the oven door*', src: 9.85, dur: 2.1 }, // runs into the punchline, to the end
     hit: { src: 9.8, when: ['Reveal', 'Disappointing Surprise'], moment: 'Dinner is seen on the oven door' },
   },
 ];
@@ -152,7 +152,7 @@ const picked = [];
   const it = {
     id: M.newId('r'), type: 'reaction', reaction: best.id, kind: best.kind, src: best.src, ...(best.alpha ? { alpha: best.alpha } : {}), still: best.still,
     mw: best.width || 1920, mh: best.height || 1080, ...(isClip ? { media_dur: best.seconds, media_has_audio: hasAudio } : {}),
-    start: r3(at - 0.01), in: 0, dur: r3(isClip ? Math.min(best.seconds, 2.5) : 1.8), place: 'over',
+    start: r3(at - 0.01), in: 0, dur: r3(isClip ? Math.min(best.seconds, 1.5) : 0.8), place: 'over', // the hits' cutaway lengths
     sound: isClip && hasAudio && (best.audio === 'keep' || (best.audio === 'either' && best.has_sound === 'sound')), gain_db: -3,
     slot: { when, moment: 'Punchline after the last clip: dinner is on the oven door', alts: rest.slice(0, 4).map((r) => ({ reaction: r.id, why: `Shares ${tagsIn(r, when).join(', ')}` })), picked_by: 'claude' },
   };

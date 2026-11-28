@@ -554,7 +554,8 @@ class App {
     const sound = clip && hasAudio && (r.audio === 'keep' || (r.audio === 'either' && r.has_sound === 'sound'));
     // over the picture a see-through clip starts where something shows (some start empty)
     const lead = clip && place === 'over' && r.alpha ? r.lead || 0 : 0;
-    const length = dur ?? (clip ? Math.min((r.seconds || 2) - lead, place === 'after' ? 6 : 3.5) : place === 'after' ? 1.8 : 1.5);
+    // full-screen cutaways in the hits we studied: 0.4 to 2.2 s, median 0.7 (pictures 0.4 to 0.8 s, clips 0.6 to 1.1 s)
+    const length = dur ?? (clip ? Math.min((r.seconds || 2) - lead, place === 'after' ? 1.5 : 3.5) : place === 'after' ? 0.8 : 1.5);
     const it = {
       id: M.newId('r'),
       type: 'reaction',

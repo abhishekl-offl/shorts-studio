@@ -1,5 +1,5 @@
 {
- "note": "Layout of a 1080 x 1920 Short, 28 Nov 2026. Safe zones: Devan Seenath's schematic (measured) and the retention rubric (iPhone side crop, text band). Ranking template: the structure of Aura Shorts (title band, clip below, rank list on the left that fills in), in our own font, colours and mark. Sources: research/shorts_layout_2026-11-28/. Title and mark never overlap: a title is at most 2 lines (it gets smaller to fit); in a ranking the mark sits under the title in the band, elsewhere the title sits below the mark.",
+ "note": "Layout of a 1080 x 1920 Short, 28 Nov 2026. Safe zones: Devan Seenath's schematic (measured) and the retention rubric (iPhone side crop, text band). Ranking template: the structure of Aura Shorts (title band, clip below, rank list on the left that fills in), in our own font, colours and mark. Sources: research/shorts_layout_2026-11-28/. Title and mark never overlap: a title is at most 2 lines (it gets smaller to fit); in a ranking the mark sits under the title in the band, elsewhere the title sits below the mark. Rows 125 px apart (5 entries at most, y 790 to 1290) so our own line fits below at y 1430; labels at most 440 px wide; the arrow lands from 1.4 times its size in 0.3 s and does not pulse (REPORT.md, from the hits only).",
  "frame": {
   "w": 1080,
   "h": 1920
@@ -83,11 +83,11 @@
  "rank_list": {
   "x": 104,
   "y0": 790,
-  "y_last_max": 1480,
-  "gap": 140,
+  "y_last_max": 1290,
+  "gap": 125,
   "size": 72,
   "label_size": 48,
-  "w": 700,
+  "w": 440,
   "colors": [
    "#FFD84D",
    "#00E5FF",
@@ -115,10 +115,12 @@
   "stroke_w": 4,
   "length": 230,
   "width": 150,
-  "pulse": 0.15,
+  "pulse": 0,
   "pulse_s": 0.8,
   "fade_in": 0.13,
-  "default_dur": 1.2
+  "default_dur": 1.2,
+  "land_from": 1.4,
+  "land_s": 0.3
  },
  "watermark": {
   "corner": "top-left",
@@ -159,6 +161,9 @@
     "y": 310,
     "size": 68,
     "w": 840
+   },
+   "label": {
+    "y": 1430
    }
   },
   "oops_diary": {

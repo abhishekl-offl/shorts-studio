@@ -293,7 +293,8 @@ function over(p, rid, fields = {}) {
 }
 
 test('Add after gives a full-screen reaction its own length, from its first frame', () => {
-  for (const [rid, want] of [['clip4', 4], ['long', 6], ['pic', 1.8], ['green', 1.15]]) {
+  // the hits' cutaway lengths (REPORT.md): clips up to 1.5 s, pictures 0.8 s, shorter media as long as they are
+  for (const [rid, want] of [['clip4', 1.5], ['long', 1.5], ['pic', 0.8], ['green', 1.15]]) {
     open(reel());
     app.preview.t = 1; // the playhead in clip A
     app.addReaction(rid, 'after');

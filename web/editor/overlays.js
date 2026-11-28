@@ -86,15 +86,17 @@ export function loadAssets() {
 // A red block arrow with a black edge (a 3D look) that points at the person: it fades in, pulses gently
 // (from full size to 85% and back, about every 0.8 s, around its tip so the tip stays on the person) and fades
 // out. Values come from data/layout.json "arrow".
-const ARROW = { color: '#FF2A2A', edge: '#000000', edge_depth: 14, stroke: '#000000', stroke_w: 4, length: 230, width: 150, pulse: 0.15, pulse_s: 0.8, fade_in: 0.13, fade_out: 0.1 };
+const ARROW = { color: '#FF2A2A', edge: '#000000', edge_depth: 14, stroke: '#000000', stroke_w: 4, length: 230, width: 150, pulse: 0, pulse_s: 0.8, fade_in: 0.13, fade_out: 0.1, land_from: 1.4, land_s: 0.3 };
 const arrowStyle = (it) => ({ ...ARROW, ...(assets.layout.arrow || {}), ...(it.color ? { color: it.color } : {}) });
 
-/** How an arrow looks at time t: how visible it is, and its size (the pulse). */
+/** How an arrow looks at time t: how visible it is, and its size (it lands from bigger onto the person; an optional pulse). */
 function arrowPhase(it, t, st = arrowStyle(it)) {
   const u = t - it.start;
   const alpha = Math.max(0, Math.min(1, u / Math.max(0.01, st.fade_in), (end(it) - t) / Math.max(0.01, st.fade_out)));
-  const scale = it.pulse === false || !st.pulse ? 1 : 1 - (st.pulse * (1 - Math.cos((u / Math.max(0.1, st.pulse_s)) * Math.PI * 2))) / 2;
-  return { alpha, scale };
+  const k = st.land_s > 0 ? Math.min(1, u / st.land_s) : 1;
+  const land = 1 + ((st.land_from || 1) - 1) * (1 - k) ** 3; // eases out onto the target, like the pointers in the hits
+  const pulse = it.pulse === false || !st.pulse ? 1 : 1 - (st.pulse * (1 - Math.cos((u / Math.max(0.1, st.pulse_s)) * Math.PI * 2))) / 2;
+  return { alpha, scale: land * pulse };
 }
 
 /** The arrow's outline, pointing along +x with its tip at the origin. */
@@ -186,10 +188,10 @@ function labelTimes(project) {
   return (e) => e.start + Math.max(0, Number(byId.get(e.id)?.label_at) || 0);
 }
 
-/** True while the picture is a full-screen reaction or a text screen: the rank numbers are not drawn then. */
+/** True while the picture is a text screen: the rank numbers are not drawn then. (During a full-screen reaction
+ *  they stay on top, as in every hit we studied.) */
 function rankingAside(project, t) {
-  const v = videoItemAt(project, t);
-  return !!v && v.type !== 'clip' && v.type !== 'freeze';
+  return videoItemAt(project, t)?.type === 'card';
 }
 
 function drawRanking(g, project, t) {

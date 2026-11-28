@@ -12,10 +12,11 @@ const inside = (b, z) => b.x >= z.x && b.y >= z.y && b.x + b.w <= z.x + z.w && b
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const box = ([x, y, w, h]) => ({ x, y, w, h });
 
-function ranking({ after = false } = {}) {
+function ranking({ after = false, card = false } = {}) {
   const clip = (id, start, dur, label) => ({ id, type: 'clip', src: `clip:media/${id}.mp4`, in: 0, out: dur, start, rank_label: label });
   const items = [clip('a', 0, 3, 'First'), clip('b', 3, 4, 'Second'), clip('c', 7, 4, 'Third')];
   if (after) items.push({ id: 'r1', type: 'reaction', kind: 'clip', src: 'rx:clips/1.mp4', start: 11, in: 0, dur: 2, place: 'after', mw: 1920, mh: 1080 });
+  if (card) items.push({ id: 'k1', type: 'card', start: 11, dur: 2, text: 'Wait for it' });
   return M.normalizeProject({
     id: 'x', format: 'ranking', channel: 'unreal', width: 1080, height: 1920, fps: 30,
     ranking: { title: 'Worst *kitchen fails*, ranked', style: 'list', count: 'down' },
@@ -103,13 +104,14 @@ test('the mark in a ranking sits centred under the title, inside the band, clear
   assert.ok(mark.y >= 240 && mark.y + mark.h <= 460 + 16, `in the band: ${JSON.stringify(mark)}`);
 });
 
-test('our own words: title, one row per entry and the mark; the rows step aside during a full-screen punchline', () => {
+test('our own words: title, one row per entry and the mark; the rows stay over a punchline and step aside for a text screen', () => {
   const p = ranking({ after: true });
   const during = ownTextBoxes(p, 5, layout);
   assert.equal(during.length, 1 + 3 + 1, JSON.stringify(during));
   const rows = during.slice(1, 4).map(box);
   for (const r of rows) assert.ok(r.x >= 60 && r.x + r.w <= 900, JSON.stringify(r));
   assert.ok(rows[2].y + rows[2].h <= 1520, 'the last row is above YouTube\'s description');
-  const punchline = ownTextBoxes(p, 12, layout);
-  assert.equal(punchline.length, 2, JSON.stringify(punchline));
+  assert.equal(ownTextBoxes(p, 12, layout).length, 1 + 3 + 1, 'a full-screen reaction keeps the list on top, as in the hits');
+  const withCard = ownTextBoxes(ranking({ card: true }), 12, layout);
+  assert.equal(withCard.length, 1 + 1 + 1, JSON.stringify(withCard)); // the card's words, the title and the mark
 });
