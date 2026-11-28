@@ -31,6 +31,13 @@ The owner does not read code. Show results (the page, screenshots, an MP4), use 
 
 Media inside a project is named by reference, never by full path: `yt:<path in the channel folder>`, `sfx:<file>`, `clip:<path in clip_library>`, `proj:<path in projects>` (`resolveSrc` in `server/lib/config.js`).
 
+## His decisions (29 Nov 2026)
+- **Reactions:** the usual kind is the full-screen cutaway right after the impact (place "after", split the clip and come back for the aftermath, as the hits do), about 2 per Short, at most 1 per clip. A box over the clip only when the clip must keep playing.
+- **Rank labels:** shown at the clip's start (`label_at` about 0.1), written as a teaser that gives nothing away ("bro thought...", "+999 aura"). Our own line still comes after the payoff.
+- **Mark:** logo plus channel name, never over a face: in a ranking it sits in the band; in a diary reel move it (`watermark_pos`) to a corner with no face, and check the frames.
+- **No voice** on Unreal Shorts TV (his accent, no mic, 12 Shorts a day): our written line per entry is the commentary.
+- **Title** 68 px (Aura's measured size). The 9 shortlisted channels are approved for a later study; his own channel count stays small for now.
+
 ## Building a first cut (what "make me a reel" means)
 1. **Find the clips.** Read `../clip_library/clips.json` and filter by category, tags and score. When he refers to clips by description, this file is how you know which he means.
 2. **Watch them** before deciding anything: contact sheets and the exact frame of each key moment (the channel's usual practice).
@@ -50,7 +57,7 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 8b. **Lessons from four review rounds of the kitchen ranking demo** (28 to 29 Nov 2026; scores 46, 63, 53 with a fail, 71 GOOD; `tools/build_ranking_demo.js` is the result):
    - Never start silent: the music from its measured start (a fade-in left v3 at -57 dB for 0.7 s, a hard fail) plus a sound about the action in the first 0.5 s.
    - Cut each entry to its moment: the action within about 1 s of the entry's start, 1 to 2 s of aftermath, the slow build-up cut.
-   - Our words come after the payoff (0.1 to 0.3 s), never before it: a label or line shown early gives the ending away.
+   - Our line comes after the payoff (0.1 to 0.3 s), never before it. List labels show at the clip's start but only as a teaser (his decision, 29 Nov): a label that describes the outcome gives the ending away.
    - Every entry gets our own editing beyond the label: a hit sound where things land, a short hold (0.35 s) on the key frame with a push-in when the clip fills the area (ease back out after it), and one line of ours that only fits that clip (about what really happens: "Even the handle gave up", not a stock formula).
    - Our words never sit on the subject or a face: check the frames (the line, the list over a punchline). Under a short list the line sits just below it (y 1157 for 3 rows); move it to y 1430 when the action is there.
    - Mute a clip's own sound when it carries a song; keep talk and screams. The arrow ends as the moment happens, never long before it.
