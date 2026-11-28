@@ -33,6 +33,15 @@ export async function register(app) {
     return { id: project.id, url: `/editor/?p=${encodeURIComponent(project.id)}`, seconds: project.tracks[0].items.reduce((n, it) => n + it.out - it.in, 0) };
   });
 
+  // Claude's retention review of the latest export (written by Claude after tools/review_short.js), if any
+  app.get('/api/projects/:id/review', (req, res, { params }) => {
+    loadProject(params.id); // 404 for an unknown project
+    const dir = path.join(cfg.projectsDir, params.id, 'review');
+    const review = readJson(path.join(dir, 'review.json'), null);
+    const sheets = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.jpg') && !f.startsWith('_')).map((f) => `proj:${params.id}/review/${f}`) : [];
+    return { review, sheets };
+  });
+
   // Follow the person under an arrow's tip through its clip: {arrow, from} -> {keys, lost}
   app.post('/api/projects/:id/track', async (req, res, { params, json }) => {
     const body = await json();

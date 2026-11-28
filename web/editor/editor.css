@@ -105,3 +105,7 @@ body.editor-page { display: flex; flex-direction: column; height: 100vh; overflo
 .rxstill.big { width: 128px; height: 72px; }
 .rxhead { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 4px; }
 .badge.green { color: #3ddc84; border-color: rgba(61, 220, 132, 0.4); }
+
+.modal-box.wide { width: min(860px, 92vw); }
+table.rev { width: 100%; border-collapse: collapse; margin-top: 8px; }
+table.rev td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }

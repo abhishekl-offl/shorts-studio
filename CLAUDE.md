@@ -17,6 +17,8 @@ The owner does not read code. Show results (the page, screenshots, an MP4), use 
 |---|---|---|
 | Code | this repo | `server/` (Node, ESM), `web/` (plain JS modules) |
 | Clip library | `../clip_library/` | `clips.json` (the index: id, category, tags, score, source, media facts), `media/`, `thumbs/`, `trash/` |
+| Folder sync | `server/collector/sync.js` | Files dropped into `clip_library/media` get a record with `needs_details`; edited files are re-measured; gone files are marked `missing`. `SS_NO_SYNC=1` turns it off in tests |
+| Checks | `server/qc/` | `watermark.js` (OCR through `tools/ocr.swift`, built on first use into `local/bin/ocr`, plus logo shapes), `check.js` (measured video checks); `POST /api/qc/check {project}`, `GET` the last report; `node tools/check_video.js` |
 | Sound library | `../sfx_library/` | **Read only.** His scores and `when` tags live there and are frozen. Never write to it |
 | Reaction library | `../reaction_library/` | **Read only.** His reaction clips and meme images, scores and tags (`reactions.json`) |
 | Layout and channel marks | `data/layout.json`, `data/channels.json`, `web/editor/brand/` | Where things go on the frame; each channel's logo and name |

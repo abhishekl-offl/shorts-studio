@@ -807,6 +807,7 @@ class App {
     $('#add-card').onclick = () => this.addCard();
     $('#add-arrow').onclick = () => this.addArrow();
     $('#export').onclick = () => this.export();
+    $('#review').onclick = () => this.showReview();
     this.updateBar();
   }
 
@@ -888,6 +889,40 @@ class App {
     } finally {
       btn.disabled = false;
     }
+  }
+
+  /** Claude's retention review of the last export, from projects/<id>/review/review.json. */
+  async showReview() {
+    const modal = $('#modal');
+    modal.hidden = false;
+    const close = '<button class="btn" id="x-close">Close</button>';
+    modal.innerHTML = '<div class="card modal-box wide"><h2>Review</h2><p class="muted">Loading.</p></div>';
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    try {
+      const { review: r, sheets } = await api('GET', `/api/projects/${this.id}/review`);
+      if (!r) {
+        modal.innerHTML = `<div class="card modal-box"><h2>No review yet</h2><p class="muted">Export the reel, then ask Claude in the chat: <b>Review ${esc(this.id)}</b>. Claude looks at the frames and the measured checks and writes its verdict here.</p>${close}</div>`;
+      } else {
+        const rows = (r.scores || []).map((x) => `<tr><td>${esc(x.name || x.id)}</td><td><b>${esc(x.score)}</b>/10</td><td class="muted">${esc(x.evidence)}${x.fix ? `<br><span style="color:var(--warn)">Fix: ${esc(x.fix)}</span>` : ''}</td></tr>`).join('');
+        const fixes = (r.top_fixes || []).filter(Boolean).map((f) => `<li>${esc(f)}</li>`).join('');
+        const fails = (r.hard_checks || []).filter((h) => !h.pass).map((h) => `<li>${esc(h.id)}: ${esc(h.evidence)}</li>`).join('');
+        const p = r.predicted || {};
+        modal.innerHTML = `<div class="card modal-box wide">
+          <h2>${esc(r.verdict)} <span class="muted small">score ${esc(r.total)} of 100, reviewed ${esc((r.reviewed_at || '').slice(0, 10))}</span></h2>
+          <p>${esc(r.summary || '')}</p>
+          ${fails ? `<h3>Must fix</h3><ul>${fails}</ul>` : ''}
+          ${fixes ? `<h3>Top fixes</h3><ol>${fixes}</ol>` : ''}
+          <p class="small"><b>Likely swiped away in the first 2 seconds:</b> ${r.swipe_test?.likely_swiped ? 'yes' : 'no'}${r.swipe_test?.reasons?.length ? ` (${esc(r.swipe_test.reasons.join('; '))})` : ''}<br>
+          <b>Expected:</b> stayed to watch ${esc(p.stayed_to_watch || 'not estimated')}, average viewed ${esc(p.avg_viewed || 'not estimated')}<br>
+          <b>Original enough:</b> ${esc(r.originality_verdict || 'not judged')}</p>
+          <table class="small rev"><tbody>${rows}</tbody></table>
+          <div class="row wrap" style="margin-top:10px">${sheets.map((s) => `<a href="/file?p=${encodeURIComponent(s)}" target="_blank" class="btn small">${esc(s.split('/').pop().replace('.jpg', '').replace(/_/g, ' '))}</a>`).join('')}</div>
+          <div class="row" style="margin-top:12px">${close}</div></div>`;
+      }
+    } catch (err) {
+      modal.innerHTML = `<div class="card modal-box"><h2>Review</h2><p class="muted">${esc(err.message)}</p>${close}</div>`;
+    }
+    modal.querySelector('#x-close').onclick = () => (modal.hidden = true);
   }
 
   // ---- export ----
