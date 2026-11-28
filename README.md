@@ -17,11 +17,9 @@ To stop it, double-click **Stop Shorts Studio.command** (or just restart the Mac
 4. **Edit**: open the reel in the **Editor**, change anything, then **Export**. Press **Check it** to look for problems before posting.
 
 ## Collect clips
-There are two ways. Both use the clip saver, a small add-on for Chrome in the `extension` folder.
+Use the clip saver, a small add-on for Chrome in the `extension` folder, in the Chrome you already use. The home page's **Open Instagram Reels**, **Open TikTok**, **Open YouTube Shorts** and **Open Reddit fails** buttons open those sites as new tabs in that same window.
 
 **In your own Chrome (no extra window).** Add the clip saver once: paste `chrome://extensions` into the address bar, turn on **Developer mode** (top right), press **Load unpacked**, choose the `extension` folder inside this folder. Then browse as you always do. On Instagram, TikTok, YouTube, X, Facebook and Reddit press **S** on a clip; on any other site press the clip saver button in the toolbar. Your main Instagram account is your outreach account, so a spare account is still the safest choice.
-
-**In a separate clip browser window.** On the home page, open the ways to collect clips and press **Open clip browser**: a separate Chrome window with its own logins. Add the clip saver there the same way, then log in to Instagram yourself.
 
 In the panel:
 - **Category**: click one, or press its letter.

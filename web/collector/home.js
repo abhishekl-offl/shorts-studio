@@ -1,6 +1,6 @@
-// The "Find clips" card on the home page: how a video gets made, the two ways to collect clips (your own Chrome, or
-// the separate clip browser window), whether the clip saver is on and where, what is downloading, and the way into
-// the clip library.
+// The "Find clips" card on the home page: how a video gets made, the sites to collect from (they open as new tabs in
+// this same Chrome window), adding the clip saver to this Chrome, whether the clip saver is on, what is downloading,
+// and the way into the clip library.
 
 function h(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -37,7 +37,6 @@ export async function mount(el) {
   const count = h('span', { class: 'muted small' });
   const note = h('span', { class: 'muted small' });
   const folder = h('code', { class: 'small', style: 'overflow-wrap:anywhere' });
-  const windowLine = h('p', { class: 'muted small', style: 'margin:6px 0 0' });
   let showSteps = null; // null: decide from status; true or false: he pressed the button
 
   async function press(btn, url) {
@@ -60,7 +59,16 @@ export async function mount(el) {
     }
   };
 
-  const openBtn = h('button', { class: 'btn', text: 'Open clip browser', onclick: () => press(openBtn, '/api/browser/open') });
+  // the sites open as new tabs in this same Chrome window (owner, 29 Nov 2026: no separate Chrome window)
+  const site = (text, href) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener', text });
+  const sites = h(
+    'div',
+    { class: 'row wrap', style: 'margin-top:8px' },
+    site('Open Instagram Reels', 'https://www.instagram.com/reels/'),
+    site('Open TikTok', 'https://www.tiktok.com/'),
+    site('Open YouTube Shorts', 'https://www.youtube.com/shorts'),
+    site('Open Reddit fails', 'https://www.reddit.com/r/Whatcouldgowrong/top/?t=week'),
+  );
   const stepsBtn = h('button', { class: 'btn ghost small', onclick: () => ((showSteps = steps.hidden), refresh()) });
 
   // how a video gets made, start to finish
@@ -71,7 +79,7 @@ export async function mount(el) {
     h(
       'ol',
       { class: 'small', style: 'padding-left:18px;margin:8px 0 0;line-height:1.6' },
-      h('li', { text: 'Collect clips: on a clip you like, press S, pick a category and a score, press Enter.' }),
+      h('li', { text: 'Collect clips: open a site above (it opens as a new tab in this window), on a clip you like press S, pick a category and a score, press Enter.' }),
       h('li', {}, 'Open the ', h('a', { href: '/library/', text: 'Clip library' }), ', press "Select clips", tick them in the order you want, then "Make a reel".'),
       h('li', { text: 'Ask Claude in the chat to build the first cut. The library gives you the exact words to copy.' }),
       h('li', {}, 'Open the reel in the ', h('a', { href: '/editor/', text: 'Editor' }), ', change what you like, then Export.'),
@@ -82,8 +90,7 @@ export async function mount(el) {
   const steps = h(
     'div',
     { class: 'card', style: 'margin-top:10px;background:var(--panel2)' },
-    h('h3', { text: 'Two ways to collect clips' }),
-    h('p', { class: 'small', style: 'margin:8px 0 4px' }, h('b', { text: '1. Your own Chrome, no extra window' }), ' (add the clip saver once):'),
+    h('h3', { text: 'Add the clip saver to this Chrome (once)' }),
     h(
       'ol',
       { class: 'small', style: 'padding-left:18px;margin:4px 0 0;line-height:1.6' },
@@ -111,16 +118,13 @@ export async function mount(el) {
       h('li', { text: 'Browse as you always do. On Instagram, TikTok, YouTube, X, Facebook and Reddit press S on a clip. On any other site press the clip saver button in the toolbar (pin it from the puzzle piece menu).' }),
     ),
     h('p', { class: 'small muted', style: 'margin:6px 0 0', text: 'The clip saver only reads what the page already loaded. It does not click or scroll for you. Your main Instagram account is your outreach account, so a spare account is still the safest choice.' }),
-    h('p', { class: 'small', style: 'margin:12px 0 4px' }, h('b', { text: '2. A separate clip browser window' }), ' with its own logins, apart from your everyday Chrome:'),
-    h('div', { class: 'row wrap' }, openBtn),
-    windowLine,
-    h('p', { class: 'small muted', style: 'margin:6px 0 0', text: 'The first time, add the clip saver in that window too (same steps, on its own Extensions page), then log in to Instagram there yourself.' }),
   );
 
   el.replaceChildren(
     h('h2', { text: 'Find clips' }),
     h('p', { class: 'muted', text: 'Collect clips while you browse. On a clip you want, press S, pick a category and a score, press Enter. It downloads into your clip library.' }),
     h('div', { class: 'row wrap' }, h('a', { class: 'btn primary', href: '/library/', text: 'Open clip library' }), h('button', { class: 'btn', text: 'Open the clip folder', onclick: (e) => press(e.currentTarget, '/api/library/open-folder') }), count),
+    sites,
     saverLine,
     reloadLine,
     downloads,
@@ -141,7 +145,6 @@ export async function mount(el) {
       const x = st.extension;
       const here = !!saverHere();
       folder.textContent = x.dir;
-      windowLine.textContent = st.state === 'open' ? 'The clip browser window is open.' : 'The clip browser window is closed.';
 
       const on = here || x.connected;
       const where = WHERE[x.where] || '';
@@ -164,7 +167,7 @@ export async function mount(el) {
 
       const wantSteps = showSteps ?? !x.added_before;
       steps.hidden = !wantSteps;
-      stepsBtn.textContent = wantSteps ? 'Hide the ways to collect clips' : 'Show the ways to collect clips';
+      stepsBtn.textContent = wantSteps ? 'Hide how to add the clip saver' : 'Show how to add the clip saver';
 
       const active = queue.jobs.filter((j) => j.state === 'waiting' || j.state === 'downloading').length;
       const failed = queue.jobs.filter((j) => j.state === 'failed');
