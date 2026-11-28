@@ -19,6 +19,7 @@ const n3 = (v) => (Math.round(v * 1000) / 1000).toString();
 
 export function hasOverlay(project) {
   if (project.channel && project.watermark !== false) return true; // the channel's own mark is on every frame
+  if (project.ranking) return true;
   if (videoTrack(project).items.some((it) => it.type === 'card')) return true;
   if (project.tracks.some((t) => t.type === 'graphics' && !t.muted && t.items.length)) return true;
   if (project.tracks.some((t) => t.type === 'text' && !t.muted && t.items.length)) return true;

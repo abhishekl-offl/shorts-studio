@@ -1,7 +1,7 @@
 // Everything drawn over the picture: text screens, arrows, words over the video, captions that follow the voice,
 // and the channel's own mark. The editor preview and the export page both call drawOverlays(), so the export
 // matches the preview exactly. (Reactions are pictures and videos: the player and ffmpeg place those.)
-import { EPS, arrowAt, captionWords, end, videoItemAt } from './model.js';
+import { EPS, arrowAt, captionWords, end, rankEntries, videoItemAt } from './model.js';
 
 /** Looks a text item can have. x, y is the centre of the text block in a 1080 x 1920 frame. */
 export const TEXT_STYLES = {
@@ -120,6 +120,57 @@ function drawArrow(g, it, t) {
   g.fillStyle = st.color;
   g.fill();
   g.restore();
+}
+
+// ---- ranking: the title, and the numbers worked out from the clip order ----
+const RANK_LIST = { x: 150, y0: 620, gap: 120, size: 92, label_size: 50, w: 640 };
+
+function rankPop(t, start) {
+  const k = Math.min(1, Math.max(0, (t - start) / 0.22));
+  return 1 - (1 - k) ** 3;
+}
+
+function drawRanking(g, project, t) {
+  const R = project.ranking;
+  if (!R) return;
+  if (R.title) drawBlock(g, R.title, styleOf({ style: 'title' }, 'title'));
+  const entries = rankEntries(project);
+  const now = entries.find((e) => t >= e.start - EPS && t < e.end - EPS);
+  if ((R.style || 'big') === 'big') {
+    if (now) {
+      const p = rankPop(t, now.start);
+      drawBlock(g, `#${now.n}`, styleOf({ style: 'rank' }, 'rank'), Math.min(1, p * 1.4), 0.6 + 0.4 * p);
+    }
+    return;
+  }
+  // a list of every number; an entry's label fills in from the moment it starts, the one playing stands out
+  const L = { ...RANK_LIST, ...(assets.layout.rank_list || {}) };
+  const st = styleOf({ style: 'rank' }, 'rank');
+  const byN = new Map(entries.map((e) => [e.n, e]));
+  const ns = [...byN.keys()].sort((a, b) => a - b);
+  ns.forEach((n, i) => {
+    const e = byN.get(n);
+    const y = L.y0 + i * L.gap;
+    const shown = t >= e.start - EPS;
+    const playing = now && now.n === n;
+    drawBlock(g, `${n}.`, { ...st, size: L.size, x: L.x, y, w: L.size * 3, color: playing ? st.color : '#FFFFFF' }, shown || playing ? 1 : 0.85);
+    if (shown && e.label) {
+      g.save();
+      g.font = `${st.weight} ${L.label_size}px "${st.family}"`;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.lineJoin = 'round';
+      g.globalAlpha = Math.min(1, rankPop(t, e.start) * 1.4);
+      if (st.stroke) {
+        g.strokeStyle = st.stroke;
+        g.lineWidth = Math.max(6, (st.strokeW * L.label_size) / st.size);
+        g.strokeText(e.label, L.x + L.size * 0.75, y, L.w);
+      }
+      g.fillStyle = '#FFFFFF';
+      g.fillText(e.label, L.x + L.size * 0.75, y, L.w);
+      g.restore();
+    }
+  });
 }
 
 // ---- the channel's own mark: its logo and its name as written on the banner ----
@@ -393,6 +444,7 @@ export function drawOverlays(g, project, t, rev = 0) {
     }
   }
   if (project.captions?.style === 'diary') drawDiary(g, project, t, rev);
+  drawRanking(g, project, t);
   drawMark(g, project);
 }
 
@@ -420,6 +472,13 @@ export function overlayKey(project, t) {
       const ph = textPhase(it, t);
       parts.push(`t:${it.id}:${ph.alpha.toFixed(3)}:${ph.scale.toFixed(3)}`);
     }
+  }
+  if (project.ranking) {
+    const entries = rankEntries(project);
+    const now = entries.find((e) => t >= e.start - EPS && t < e.end - EPS);
+    const revealed = entries.filter((e) => t >= e.start - EPS).map((e) => e.n).join(',');
+    const popping = now && t - now.start < 0.22;
+    parts.push(`r:${now?.id || ''}:${revealed}:${popping ? t.toFixed(4) : 'still'}`);
   }
   if (project.captions?.style === 'diary') {
     const words = captionWords(project);

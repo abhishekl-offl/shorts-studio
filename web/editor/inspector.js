@@ -50,6 +50,7 @@ export class Inspector {
         h('div', { class: 'insp-head' }, h('h2', {}, 'Nothing selected')),
         h('p', { class: 'muted' }, 'Click a clip, a text or a sound on the timeline to change it. Drag its edges to make it shorter or longer. Drag it to move it.'),
         h('p', { class: 'muted small' }, 'Space plays. Left and right arrows step one frame. [ and ] cut the selected item at the playhead. Cmd Z undoes.'),
+        ...this.rankingSettings(),
       );
       return;
     }
@@ -200,6 +201,57 @@ export class Inspector {
     );
   }
 
+  rankLabel(item) {
+    const input = h('input', { class: 'input', value: item.rank_label || '', placeholder: 'For example: Pancake flip' });
+    let editing = false;
+    input.addEventListener('input', () => {
+      if (!editing) {
+        this.app.beginEdit('Ranking label');
+        editing = true;
+      }
+      this.app.draft((p) => (findItem(p, item.id).item.rank_label = input.value));
+    });
+    input.addEventListener('change', () => {
+      editing = false;
+      this.app.commit('Ranking label', null, { keepPanel: true });
+    });
+    return input;
+  }
+
+  /** The reel's ranking: a title and numbers worked out from the clip order. */
+  rankingSettings() {
+    const R = this.app.state.project.ranking;
+    const set = (label, fn) => this.app.edit(label, (p) => fn(p));
+    if (!R)
+      return [
+        h('h3', { style: 'margin-top:16px' }, 'Ranking'),
+        h('p', { class: 'muted small' }, 'Number the clips (#5 down to #1, from the clip order) and show a title.'),
+        h('button', { class: 'btn small primary', onclick: () => set('Ranking on', (p) => (p.ranking = { title: p.name || '', style: 'big', count: 'down' })) }, 'Make this a ranking'),
+      ];
+    const title = h('textarea', { class: 'input', rows: 2, 'data-role': 'text' });
+    title.value = R.title || '';
+    let editing = false;
+    title.addEventListener('input', () => {
+      if (!editing) {
+        this.app.beginEdit('Ranking title');
+        editing = true;
+      }
+      this.app.draft((p) => (p.ranking.title = title.value));
+    });
+    title.addEventListener('change', () => {
+      editing = false;
+      this.app.commit('Ranking title', null, { keepPanel: true });
+    });
+    const opt = (key, value, label) => h('button', { class: `btn small${(R[key] || (key === 'style' ? 'big' : 'down')) === value ? ' on' : ''}`, onclick: () => set('Ranking style', (p) => (p.ranking[key] = value)) }, label);
+    return [
+      h('h3', { style: 'margin-top:16px' }, 'Ranking'),
+      h('label', { class: 'field' }, h('span', {}, 'Title at the top'), title),
+      h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Numbers'), h('div', { class: 'row wrap' }, opt('style', 'big', 'One big number'), opt('style', 'list', 'List that fills in'), opt('count', 'down', 'Count down'), opt('count', 'up', 'Count up'))),
+      h('p', { class: 'muted small' }, 'Each clip is one entry. Click a clip to give it a label for the list.'),
+      h('button', { class: 'btn small danger', onclick: () => set('Ranking off', (p) => delete p.ranking) }, 'Not a ranking'),
+    ];
+  }
+
   clip(item) {
     const info = this.app.state.srcInfo[item.src] || {};
     const trimTo = (edge) => this.app.trimToPlayhead(item.id, edge);
@@ -207,8 +259,10 @@ export class Inspector {
     const shapeDiffers = info.width && Math.abs(info.width / info.height - width / height) > 0.03;
     const whole = item.fit === 'contain';
     const setFit = (fit) => this.app.edit('Framing', (p) => (findItem(p, item.id).item.fit = fit));
+    const rank = this.app.state.project.ranking ? h('label', { class: 'field' }, h('span', {}, 'Label in the ranking list'), this.rankLabel(item)) : null;
     return [
       h('div', { class: 'muted small', style: 'margin-bottom:8px' }, `${item.label || ''} uses ${sec(item.in)} to ${sec(item.out)} of a ${sec(info.duration || 0)} clip`),
+      rank,
       h(
         'div',
         { class: 'row', style: 'margin-bottom:10px' },

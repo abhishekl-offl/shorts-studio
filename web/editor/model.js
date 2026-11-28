@@ -456,3 +456,27 @@ export function setArrowKey(it, t, pos, fps = 30) {
   else it.keys.push(key);
   it.keys.sort((a, b) => a.t - b.t);
 }
+
+// ---- ranking ----
+// A ranking reel numbers its entries from the clip order, so the numbers stay right after trims, reorders and
+// deletes. project.ranking = {title, style: "big" | "list", count: "down" | "up"}. An entry starts at a clip item
+// (not one marked `entry: false`) and lasts until the next one; holds and reactions after a clip belong to it.
+
+export function rankEntries(project) {
+  const items = videoTrack(project)?.items || [];
+  const starts = items.filter((it) => it.type === 'clip' && it.entry !== false);
+  const total = totalDuration(project);
+  const down = (project.ranking?.count || 'down') === 'down';
+  return starts.map((it, i) => ({
+    id: it.id,
+    n: down ? starts.length - i : i + 1,
+    start: it.start,
+    end: i + 1 < starts.length ? starts[i + 1].start : total,
+    label: it.rank_label || '',
+  }));
+}
+
+/** The entry showing at time t, or null. */
+export function rankEntryAt(project, t) {
+  return rankEntries(project).find((e) => t >= e.start - EPS && t < e.end - EPS) || null;
+}

@@ -4,6 +4,8 @@
 //   node cli.js new <id> --name "Title" [--format ranking] [--channel unreal|oops] <clip> [<clip> ...]
 //        Start a project with the clips in order, each at full length. A clip is a clip library id
 //        (for example ig_CbIDNhuBWcQ_2) or a media reference such as yt:research/x/clip.mp4.
+//   node cli.js ranking <id> [--title "..."] [--style big|list] [--count down|up] [--off]
+//        Make the reel a ranking: a title, and numbers worked out from the clip order (each clip is one entry).
 //   node cli.js baseline <id>     Mark the project as it is now as the first cut handed to the owner.
 //   node cli.js export <id>       Render the project to exports/ (the server must be running). This records the
 //                                 cut as the owner's final cut, so run it only on his word.
@@ -11,7 +13,7 @@
 //   node cli.js list              List projects.
 import path from 'node:path';
 import { cfg } from './server/lib/config.js';
-import { createProject, ensureBaseline, listProjects, projectDir } from './server/editor/projects.js';
+import { createProject, ensureBaseline, listProjects, loadProject, projectDir, saveProject } from './server/editor/projects.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 const base = `http://127.0.0.1:${cfg.port}`;
@@ -62,11 +64,29 @@ async function exportProject() {
   }
 }
 
+function ranking() {
+  const id = args.shift();
+  if (!id) fail('Which project? node cli.js ranking <id> --title "..."');
+  const p = loadProject(id);
+  if (args.includes('--off')) delete p.ranking;
+  else {
+    p.ranking = { title: p.name || '', style: 'big', count: 'down', ...(p.ranking || {}) };
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--title') p.ranking.title = args[++i];
+      else if (args[i] === '--style') p.ranking.style = args[++i] === 'list' ? 'list' : 'big';
+      else if (args[i] === '--count') p.ranking.count = args[++i] === 'up' ? 'up' : 'down';
+    }
+  }
+  saveProject(id, p);
+  console.log(p.ranking ? `Ranking on for ${id}: "${p.ranking.title}", ${p.ranking.style} numbers, counting ${p.ranking.count}.` : `Ranking off for ${id}.`);
+}
+
 if (cmd === 'new') await newProject();
+else if (cmd === 'ranking') ranking();
 else if (cmd === 'baseline') {
   if (!args[0]) fail('Which project? node cli.js baseline <id>');
   ensureBaseline(args[0], { reset: true });
   console.log(`Baseline of ${args[0]} set to the project as it is now.`);
 } else if (cmd === 'export') await exportProject();
 else if (cmd === 'list') for (const p of listProjects()) console.log(`${p.id}\t${p.seconds.toFixed(1)} s\t${p.name}`);
-else fail('Commands: new, baseline, export, list. See the top of cli.js.');
+else fail('Commands: new, ranking, baseline, export, list. See the top of cli.js.');

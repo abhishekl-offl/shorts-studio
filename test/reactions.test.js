@@ -114,3 +114,18 @@ test('a silent reaction gets the best fitting sound effect, never music', () => 
   assert.equal(pickPairSound({ sounds, when: ['Shock'] }).file, 'boom.mp3');
   assert.equal(pickPairSound({ sounds, when: ['Crazy good'], reactionWhen: ['Laugh'] }).file, 'laugh.mp3', 'falls back to the reaction tags');
 });
+
+test('ranking numbers come from the clip order and stay right after edits', () => {
+  const p = project();
+  p.ranking = { title: 'Best fails', style: 'big', count: 'down' };
+  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v1:2', 'v2:1']);
+  M.switchPlace(p, 'r1', 'after'); // a full-screen reaction after v1 belongs to v1's entry
+  const [a, b] = M.rankEntries(p);
+  near(a.end, b.start);
+  near(b.start, 5.5);
+  assert.equal(M.rankEntryAt(p, 4.5).n, 2, 'during the reaction after v1, still #2');
+  M.editVideo(p, true, () => M.videoTrack(p).items.reverse());
+  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v2:2', 'v1:1'], 'reordered: renumbered');
+  p.ranking.count = 'up';
+  assert.equal(M.rankEntries(p)[0].n, 1);
+});
