@@ -18,6 +18,7 @@ export class Preview {
     this.onTick = onTick;
     this.t = 0;
     this.playing = false;
+    this.starts = 0; // counts starts and pauses, so a start still waiting for its picture knows it was cancelled
     this.rangeEnd = null;
     this.onRangeEnd = null;
     this.ac = new AudioContext();
@@ -42,11 +43,14 @@ export class Preview {
   async play(from = this.t, to = null, onRangeEnd = null) {
     const { project } = this.getState();
     if (!project) return;
+    const token = ++this.starts; // a pause, or a newer start, while this one waits cancels it
     if (this.ac.state !== 'running') await this.ac.resume();
     const total = totalDuration(project);
     if (from >= total - 0.02) from = 0;
     this.stopAudition();
     this.t = from;
+    await this.pictureReady(project, from); // never start on a black frame
+    if (token !== this.starts) return;
     this.t0 = from;
     this.ac0 = this.ac.currentTime + 0.04;
     this.rangeEnd = to;
@@ -55,7 +59,24 @@ export class Preview {
     this.schedule();
   }
 
+  /** Wait (at most 3 s) until the clip under the playhead has its frame, so playing starts on the picture. */
+  async pictureReady(project, t) {
+    const { rev } = this.getState();
+    if (this.assignRev !== rev) {
+      this.rebuildAssign(project);
+      this.assignRev = rev;
+    }
+    const it = videoItemAt(project, t);
+    const v = it?.src ? this.videoFor(it) : null;
+    if (!v) return;
+    const pos = it.type === 'clip' ? Math.min(it.out, it.in + (t - it.start)) : it.at;
+    if (Math.abs(v.el.currentTime - pos) > 0.03 && !v.el.seeking) v.el.currentTime = pos;
+    const until = performance.now() + 3000;
+    while ((v.el.readyState < 2 || v.el.seeking) && performance.now() < until) await new Promise((r) => setTimeout(r, 25));
+  }
+
   pause() {
+    this.starts++;
     this.playing = false;
     this.session++;
     this.stopLive();
@@ -181,6 +202,7 @@ export class Preview {
   async audition(src, { from = 0, to = null, gainDb = 0 } = {}) {
     if (this.ac.state !== 'running') await this.ac.resume();
     if (this.playing) this.pause();
+    this.starts++; // a start still waiting for its picture gives way to the sound
     const same = this.auditionSrc === src && (this.auditionNode || this.auditionToken);
     this.stopAudition();
     if (same) return;
