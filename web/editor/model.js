@@ -77,17 +77,35 @@ export function captureAnchors(project) {
   const v = videoTrack(project);
   const anchors = new Map();
   if (!v || !v.items.length) return anchors;
-  const tail = end(v.items[v.items.length - 1]);
   for (const t of project.tracks) {
     if (t.type === 'video') continue;
     for (const it of t.items) {
       if (it.fit_video) continue;
-      const host = v.items.find((x) => it.start >= x.start - EPS && it.start < end(x) - EPS);
-      if (host) anchors.set(it.id, { host: host.id, offset: it.start - host.start });
-      else if (it.start >= tail - EPS) anchors.set(it.id, { host: null, offset: it.start - tail });
+      const a = anchorOf(v.items, it);
+      if (a) anchors.set(it.id, a);
     }
   }
   return anchors;
+}
+
+/**
+ * Where an item sits against the video. Usually: on the video item it starts in, `offset` seconds into it.
+ * An item marked `anchor: "cut"` (a whoosh on the change from one clip to the next) belongs to the nearest
+ * cut instead: `host` is the video item that starts at that cut, and `offset` is the distance from the cut
+ * (negative when the sound starts just before it). Then it follows the cut when the clip before it changes.
+ */
+export function anchorOf(videoItems, it) {
+  if (!videoItems.length) return null;
+  if (it.anchor === 'cut' && videoItems.length > 1) {
+    let best = null;
+    for (const x of videoItems.slice(1)) if (!best || Math.abs(x.start - it.start) < Math.abs(best.start - it.start)) best = x;
+    return { host: best.id, offset: it.start - best.start, cut: true };
+  }
+  const host = videoItems.find((x) => it.start >= x.start - EPS && it.start < end(x) - EPS);
+  if (host) return { host: host.id, offset: it.start - host.start };
+  const tail = end(videoItems[videoItems.length - 1]);
+  if (it.start >= tail - EPS) return { host: null, offset: it.start - tail };
+  return null;
 }
 
 /**
@@ -105,7 +123,9 @@ export function applyAnchors(project, anchors, headTrim = new Map()) {
       const a = anchors.get(it.id);
       if (!a) continue;
       if (a.host === null) it.start = tail + a.offset;
-      else if (byId.has(a.host)) it.start = byId.get(a.host).start + Math.max(0, a.offset - (headTrim.get(a.host) || 0));
+      else if (!byId.has(a.host)) continue;
+      else if (a.cut) it.start = Math.max(0, byId.get(a.host).start + a.offset);
+      else it.start = byId.get(a.host).start + Math.max(0, a.offset - (headTrim.get(a.host) || 0));
     }
   }
   fitMusic(project);
@@ -121,12 +141,16 @@ export function editVideo(project, linked, fn) {
   else fitMusic(project);
 }
 
-/** Ids of the items that sit on a video item (music that spans the video is not one of them). */
+/**
+ * Ids of the items that sit on a video item and go with it when it is deleted. Music that spans the video
+ * does not, and nor does a sound that belongs to a cut: deleting a clip leaves a cut there, and the sound
+ * moves to it.
+ */
 export function itemsOn(project, videoItem) {
   const ids = [];
   for (const t of project.tracks) {
     if (t.type === 'video') continue;
-    for (const it of t.items) if (!it.fit_video && it.start >= videoItem.start - EPS && it.start < end(videoItem) - EPS) ids.push(it.id);
+    for (const it of t.items) if (!it.fit_video && it.anchor !== 'cut' && it.start >= videoItem.start - EPS && it.start < end(videoItem) - EPS) ids.push(it.id);
   }
   return ids;
 }

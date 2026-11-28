@@ -78,7 +78,7 @@ const total = timeline.total;
 
 let n = 0;
 /** `length` is how long the sound plays, counted from where it really starts (its silent lead-in is skipped). */
-function sound(role, file, start, { length, gain, fadeIn = 0, fadeOut = 0, when, moment, alts }) {
+function sound(role, file, start, { length, gain, fadeIn = 0, fadeOut = 0, when, moment, alts, anchor }) {
   const s = lib.get(file);
   if (!s) throw new Error(`Sound not in the library: ${file}`);
   for (const a of alts) if (!lib.get(a.sound)) throw new Error(`Runner-up not in the library: ${a.sound}`);
@@ -94,11 +94,13 @@ function sound(role, file, start, { length, gain, fadeIn = 0, fadeOut = 0, when,
     gain_db: gain,
     fade_in: fadeIn,
     fade_out: fadeOut,
+    ...(anchor ? { anchor } : {}),
     slot: { when, moment, alts, picked_by: 'claude' },
   };
 }
 const whoosh = (at) =>
   sound('sfx', 'whoosh-wind.mp3', at - 0.14, {
+    anchor: 'cut', // it belongs to the change of clip, not to the clip before it
     gain: -12,
     when: ['Transition', 'Scene Change'],
     moment: 'Cut to the next clip',

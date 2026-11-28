@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ffmpeg, probe } from '../lib/ff.js';
-import { downloadWithYtdlp } from './ytdlp.js';
+import { downloadWithYtdlp, onInstagram } from './ytdlp.js';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 
@@ -101,7 +101,7 @@ export class DownloadQueue extends EventEmitter {
             await fetchToFile(job.url, tmp, job.site === 'instagram' ? 'https://www.instagram.com/' : job.pageUrl || job.url);
             fetched = true;
           } catch (err) {
-            if (job.kind !== 'video' || !job.pageUrl) throw err; // no second way to get it
+            if (job.kind !== 'video' || !job.pageUrl || onInstagram(job.pageUrl)) throw err; // no second way to get it
           }
         }
         if (!fetched) {
@@ -114,10 +114,15 @@ export class DownloadQueue extends EventEmitter {
       }
     }
 
-    const info = await probe(file);
-    if (job.kind === 'video' && !info.hasVideo) {
-      fs.renameSync(file, path.join(cfg.clipLibrary, 'trash', `${Date.now()}_not_a_video_${path.basename(file)}`));
-      throw new Error('The file that came back is not a video.');
+    let info = null;
+    try {
+      info = await probe(file);
+    } catch {
+      /* not something ffprobe can read: moved out of the way below, so the next try downloads it again */
+    }
+    if (!info || (job.kind === 'video' && !info.hasVideo)) {
+      fs.renameSync(file, path.join(cfg.clipLibrary, 'trash', `${Date.now()}_${info ? 'not_a_video' : 'unreadable'}_${path.basename(file)}`));
+      throw new Error(info ? 'The file that came back is not a video.' : 'The file that came back could not be read. Save it once more.');
     }
     if (!fs.existsSync(thumb)) {
       const at = job.kind === 'video' ? Math.min(1, (info.duration || 0) / 2) : 0;

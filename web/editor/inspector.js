@@ -1,6 +1,6 @@
 // The right-hand panel: settings for the selected item and, for sounds, the list of sounds to swap in.
 // With nothing selected it shows the whole sound library, to add a sound at the playhead.
-import { dur, editVideo, end, findItem, retimeCaption } from './model.js';
+import { dur, editVideo, end, findItem, fitMusic, retimeCaption } from './model.js';
 import { TEXT_STYLES } from './overlays.js';
 import { rankAlternatives } from './rank.js';
 import { drawWave } from './timeline.js';
@@ -50,15 +50,24 @@ export class Inspector {
     }
     const { item, track } = found;
     const title = { clip: 'Clip', freeze: 'Hold (frozen frame)', card: 'Text screen', text: 'Text', audio: { voice: 'Voice line', music: 'Music', sfx: 'Sound effect' }[track.role] || 'Sound' }[item.type];
-    this.root.append(
-      h('div', { class: 'insp-head' }, h('h2', {}, title), h('span', { class: 'muted small' }, `${sec(item.start)} to ${sec(end(item))}  (${sec(dur(item))})`)),
-    );
+    this.root.append(h('div', { class: 'insp-head' }, h('h2', {}, title), h('span', { class: 'muted small', 'data-role': 'times' }, this.times(item))));
     if (item.type === 'clip') this.root.append(...this.clip(item));
     if (item.type === 'freeze') this.root.append(this.lengthField(item, 'Hold for'));
     if (item.type === 'card') this.root.append(this.textBox(item), this.lengthField(item, 'Show for'));
     if (item.type === 'text') this.root.append(this.textBox(item), ...this.textLook(item), this.lengthField(item, 'Show for'));
     if (item.type === 'audio') this.root.append(...this.audio(item, track));
     this.root.append(h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'btn danger small', onclick: () => this.app.remove(item.id) }, 'Delete')));
+  }
+
+  times(item) {
+    return `${sec(item.start)} to ${sec(end(item))}  (${sec(dur(item))})`;
+  }
+
+  /** After an edit made in one of the panel's own boxes: bring the times line up to date without rebuilding. */
+  refreshHead() {
+    const found = this.shownFor ? findItem(this.app.state.project, this.shownFor) : null;
+    const line = this.root.querySelector('[data-role="times"]');
+    if (found && line) line.textContent = this.times(found.item);
   }
 
   // ---- fields ----
@@ -68,7 +77,7 @@ export class Inspector {
     let editing = false;
     input.addEventListener('input', () => {
       const v = Number(input.value);
-      if (Number.isNaN(v)) return;
+      if (input.value.trim() === '' || Number.isNaN(v)) return; // an emptied box is being retyped, not set to 0
       if (!editing) {
         this.app.beginEdit(label, judge);
         editing = true;
@@ -78,7 +87,7 @@ export class Inspector {
     input.addEventListener('change', () => {
       if (!editing) return;
       editing = false;
-      this.app.commit(label, judge);
+      this.app.commit(label, judge, { keepPanel: true });
     });
     return h('label', { class: 'field' }, h('span', {}, `${label} (${unit})`), input);
   }
@@ -115,7 +124,7 @@ export class Inspector {
     ta.addEventListener('change', () => {
       if (!editing) return;
       editing = false;
-      this.app.commit('Edit text', judge);
+      this.app.commit('Edit text', judge, { keepPanel: true });
     });
     return h('label', { class: 'field' }, h('span', {}, label), ta);
   }
@@ -134,7 +143,7 @@ export class Inspector {
       h(
         'div',
         { class: 'row' },
-        this.number('Size', item.size ?? base.size, { step: 2, min: 16, max: 400, unit: 'px', apply: (p, v) => (findItem(p, item.id).item.size = v) }),
+        this.number('Size', item.size ?? base.size, { step: 2, min: 16, max: 400, unit: '16 small, 400 huge', apply: (p, v) => (findItem(p, item.id).item.size = v) }),
         this.number('Height on screen', item.y ?? base.y, { step: 10, min: 0, max: 1920, unit: '0 top, 1920 bottom', apply: (p, v) => (findItem(p, item.id).item.y = v) }),
       ),
     ];
@@ -144,6 +153,7 @@ export class Inspector {
     const db = item.gain_db ?? 0;
     const readout = h('span', { class: 'badge' }, `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`);
     const judge = (before, after) => [{ type: 'gain', role, sound: item.sound || null, src: item.sound ? undefined : item.src, from_db: findItem(before, item.id).item.gain_db ?? 0, to_db: findItem(after, item.id).item.gain_db ?? 0 }];
+    const now = () => findItem(this.app.state.project, item.id)?.item.gain_db ?? 0; // the level right now
     const set = (v, label = 'Volume') => this.app.edit(label, (p) => (findItem(p, item.id).item.gain_db = Math.max(-40, Math.min(12, Math.round(v * 10) / 10))), judge);
     const slider = h('input', { type: 'range', min: -40, max: 12, step: 0.5, value: db, class: 'slider' });
     let editing = false;
@@ -157,7 +167,7 @@ export class Inspector {
     });
     slider.addEventListener('change', () => {
       editing = false;
-      this.app.commit('Volume', judge);
+      this.app.commit('Volume', judge, { keepPanel: true });
     });
     return h(
       'div',
@@ -166,11 +176,11 @@ export class Inspector {
       h(
         'div',
         { class: 'row' },
-        h('button', { class: 'btn small', onclick: () => set(db - 2, 'Quieter') }, 'Quieter'),
+        h('button', { class: 'btn small', onclick: () => set(now() - 2, 'Quieter') }, 'Quieter'),
         slider,
-        h('button', { class: 'btn small', onclick: () => set(db + 2, 'Louder') }, 'Louder'),
+        h('button', { class: 'btn small', onclick: () => set(now() + 2, 'Louder') }, 'Louder'),
         readout,
-        h('button', { class: `btn small${item.muted ? ' on' : ''}`, onclick: () => this.app.edit('Mute', (p) => (findItem(p, item.id).item.muted = !item.muted)) }, item.muted ? 'Muted' : 'Mute'),
+        h('button', { class: `btn small${item.muted ? ' on' : ''}`, onclick: () => this.app.edit('Mute', (p) => { const it = findItem(p, item.id).item; it.muted = !it.muted; }) }, item.muted ? 'Muted' : 'Mute'),
       ),
     );
   }
@@ -269,8 +279,11 @@ export class Inspector {
       this.app.draft((p) => {
         const it = findItem(p, item.id).item;
         // here the sound stays where it is on the timeline: only the part of the file that plays changes
-        if (drag.edge === 'l') it.in = Math.max(0, Math.min(it.out - 0.03, drag.in0 + dt));
-        else it.out = Math.max(it.in + 0.03, Math.min(total, drag.out0 + dt));
+        if (drag.edge === 'l') {
+          // music that runs to the end of the video keeps doing so: moving its start picks a later part of the track
+          it.in = Math.max(0, Math.min((it.fit_video ? it.max_out || total : it.out) - 0.03, drag.in0 + dt));
+          if (it.fit_video) fitMusic(p);
+        } else it.out = Math.max(it.in + 0.03, Math.min(total, drag.out0 + dt));
         if (it.fit_video && drag.edge === 'r') it.fit_video = false;
         place(it);
       });
@@ -287,15 +300,15 @@ export class Inspector {
     box.addEventListener('pointercancel', finish);
 
     const saved = item.sound ? this.app.cuts[item.sound] : null;
-    const isSaved = saved && Math.abs(saved.in - item.in) < 0.002 && Math.abs(saved.out - item.out) < 0.002;
+    const isSaved = saved && Math.abs(saved.in - item.in) < 0.002 && (item.fit_video || Math.abs(saved.out - item.out) < 0.002);
     const rows = [
       h('span', { class: 'small muted' }, `Part of the sound that plays: ${sec(item.in)} to ${sec(item.out)} of ${sec(total)}`),
       box,
       h(
         'div',
         { class: 'row wrap' },
-        h('button', { class: 'btn small', onclick: () => this.app.preview.audition(item.src, { from: item.in, to: item.out, gainDb: item.gain_db ?? 0 }) }, 'Play this part'),
-        item.in > 0.001 || item.out < total - 0.001 ? h('button', { class: 'btn small', onclick: () => this.app.useWholeSound(item.id) }, 'Use whole sound') : null,
+        h('button', { class: 'btn small', onclick: () => { const it = findItem(this.app.state.project, item.id)?.item || item; this.app.preview.audition(it.src, { from: it.in, to: it.out, gainDb: it.gain_db ?? 0 }); } }, 'Play this part'),
+        item.in > 0.001 || (!item.fit_video && item.out < total - 0.001) ? h('button', { class: 'btn small', onclick: () => this.app.useWholeSound(item.id) }, 'Use whole sound') : null,
       ),
     ];
     if (item.sound) {
@@ -405,7 +418,7 @@ export class Inspector {
       'div',
       { class: 'alts' },
       h('h2', {}, 'Sound library'),
-      h('div', { class: 'muted small', style: 'margin:2px 0 8px' }, 'Add a sound at the playhead. Click a sound on the timeline to see what could replace it.'),
+      h('div', { class: 'muted small', style: 'margin:2px 0 8px' }, `${this.libKind === 'music' ? 'Add music under the whole reel, from the start.' : 'Add a sound at the playhead.'} Click a sound on the timeline to see what could replace it.`),
       h('div', { class: 'row', style: 'margin-bottom:8px' }, tab('sfx', 'Sound effects'), tab('music', 'Music')),
       this.search(fill),
       list,

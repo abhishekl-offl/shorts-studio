@@ -53,7 +53,7 @@ Give Claude the clips and say what the video is. Claude builds the first cut and
 - **Export**: the button at the top right, or tell Claude. The MP4 goes to `exports/`.
 
 ### What it learns
-Every swap, cut, loudness change, move, delete and text change is written to `data/taste/`. Sounds you swap in for a kind of moment move up the list for that kind of moment, sounds you swap out move down, and Claude reads all of it before building the next first cut.
+Most of what you change is written to `data/taste/`: sound swaps, cuts, loudness changes, moves and deletes, clip trims, clip order and changes to words. Muting a sound and deleting clips, voice lines or text are not. Sounds you swap in for a kind of moment move up the list for that kind of moment, sounds you swap out move down, and Claude reads all of it before building the next first cut.
 
 ## Where things are
 | Thing | Place |

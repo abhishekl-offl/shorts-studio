@@ -199,3 +199,58 @@ test('learning: undone choices do not count, and only the latest export of a pro
   assert.equal(l.sounds['pipe.mp3'].level_db, -9, 'the latest export of the project sets the level');
   assert.deepEqual(l.levels.sfx, { median_db: -6, n: 2 });
 });
+
+test('a sound marked as belonging to a cut follows the cut; a sound on the footage stays with the footage', () => {
+  const p = project();
+  const sfx = p.tracks.find((t) => t.id === 'sfx');
+  // a whoosh 0.1 s before the cut between v2 (hold, 3 to 5) and v3 (5 to 9), and a hit near the end of v1 (0 to 3)
+  sfx.items.push({ id: 'w', type: 'audio', src: 'sfx:w.mp3', start: 4.9, in: 0, out: 0.6, anchor: 'cut' });
+  sfx.items.push({ id: 'h', type: 'audio', src: 'sfx:h.mp3', start: 2.8, in: 0, out: 1 });
+  M.editVideo(p, true, () => M.trimEdge(item(p, 'v2'), 'r', -1.5)); // the hold gets 1.5 s shorter
+  near(item(p, 'v3').start, 3.5);
+  near(item(p, 'w').start, 3.4, 'still 0.1 s before the cut');
+  near(item(p, 'h').start, 2.8, 'the hit stays on its moment of v1');
+  M.editVideo(p, true, () => M.trimEdge(item(p, 'v1'), 'r', -0.1)); // v1 loses its last 0.1 s
+  near(item(p, 'h').start, 2.8, 'a hit near the end of a clip is not dragged along with the end');
+  near(item(p, 'w').start, 3.3, 'the cut moved 0.1 s earlier and the whoosh with it');
+});
+
+test('deleting the clip before a cut keeps the sound that belongs to the cut', () => {
+  const p = project();
+  p.tracks.find((t) => t.id === 'sfx').items.push({ id: 'w', type: 'audio', src: 'sfx:w.mp3', start: 4.9, in: 0, out: 0.6, anchor: 'cut' });
+  assert.ok(!M.itemsOn(p, item(p, 'v2')).includes('w'), 'it does not go with the hold');
+  M.editVideo(p, true, () => (M.videoTrack(p).items = M.videoTrack(p).items.filter((x) => x.id !== 'v2')));
+  near(item(p, 'v3').start, 3);
+  near(item(p, 'w').start, 2.9, 'now 0.1 s before the new cut');
+});
+
+test('the export summary leaves out muted sounds, and sounds that only rode along with their clip', () => {
+  const base = project();
+  const now = project();
+  M.editVideo(now, true, () => M.trimEdge(item(now, 'v1'), 'r', -1)); // later sounds ride along, music refits
+  item(now, 's1').muted = true;
+  const s = diffAgainstBaseline(base, now);
+  assert.deepEqual(s.muted, ['boom.mp3']);
+  assert.ok(!s.kept.includes('boom.mp3'), 'a muted sound is not "kept"');
+  assert.equal(s.sound_levels['boom.mp3'], undefined);
+  assert.deepEqual(s.moved, [], 'pipe.mp3 rode along with v3: not moved');
+  assert.deepEqual(s.cuts, [], 'the music changed length with the video: not a cut');
+  item(now, 's2').start += 0.5; // now he really slides it
+  assert.deepEqual(diffAgainstBaseline(base, now).moved, [{ sound: 'pipe.mp3', delta: 0.5 }]);
+});
+
+test('learning: a sound that left with its clip teaches nothing, and deleting his own pick takes it back', () => {
+  const slot = { when: ['Impact'] };
+  const l = summarise([
+    { type: 'remove', project: 'p', sound: 'whoosh.mp3', placed_by: 'claude', with_clip: true, slot },
+    { type: 'replace', project: 'p', from: 'punch.mp3', to: 'crack.mp3', slot },
+    { type: 'remove', project: 'p', sound: 'crack.mp3', placed_by: 'owner', slot },
+    { type: 'add', project: 'p', sound: 'bruh.mp3', slot },
+    { type: 'remove', project: 'p', sound: 'bruh.mp3', placed_by: 'owner', slot },
+  ]);
+  assert.equal(l.sounds['whoosh.mp3'], undefined);
+  assert.equal(l.sounds['crack.mp3'].picked, 0);
+  assert.equal(l.when.impact['crack.mp3'], 0);
+  assert.equal(l.sounds['punch.mp3'].replaced, 1, 'the sound he swapped out stays swapped out');
+  assert.equal(l.sounds['bruh.mp3'].added, 0);
+});

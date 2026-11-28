@@ -12,7 +12,10 @@
 import { totalDuration } from './model.js';
 import { drawOverlays, loadFonts, overlayKey } from './overlays.js';
 
-const job = new URLSearchParams(location.search).get('job');
+const job = new URLSearchParams(location.search).get('job') || '';
+// The job goes into the address of every request below, so take nothing but a plain job id. Without this,
+// a link from any website could aim this page's requests at other routes of Shorts Studio.
+if (!/^[a-z0-9]+$/i.test(job)) throw new Error('Not an export job');
 const base = `/api/exports/${job}`;
 
 async function main() {

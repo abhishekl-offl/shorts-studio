@@ -60,11 +60,17 @@ export function sendFile(req, res, file, { cache = 'no-store' } = {}) {
     }
     res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
     if (req.method === 'HEAD') return res.end();
-    return fs.createReadStream(file, { start, end }).pipe(res);
+    return pipeFile(fs.createReadStream(file, { start, end }), res);
   }
   res.writeHead(200, { ...headers, 'Content-Length': stat.size });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  pipeFile(fs.createReadStream(file), res);
+}
+
+/** pipe() alone leaves the file open when the browser hangs up early (a seek, a closed window): close it. */
+function pipeFile(stream, res) {
+  res.on('close', () => stream.destroy());
+  return stream.pipe(res);
 }
 
 /** Join a URL path onto a folder and refuse anything that climbs out of it. */
@@ -122,6 +128,15 @@ export function createApp({ port, extraOrigins = [] }) {
       throw new HttpError(400, 'Bad path');
     }
     const method = req.method === 'HEAD' ? 'GET' : req.method;
+
+    // A picture, a video tag or a link on another site sends no Origin header, but the browser still says the
+    // request came from another site. Refuse those too. One thing stays open: following a link to one of our
+    // pages (the editor link may be clicked on another site).
+    const from = req.headers['sec-fetch-site'];
+    if (!req.headers.origin && (from === 'cross-site' || from === 'same-site')) {
+      const pageLoad = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
+      if (!pageLoad || /^\/(api|file|clips)(\/|$)/.test(pathname)) throw new HttpError(403, 'Forbidden origin');
+    }
 
     for (const r of routes) {
       if (r.method !== method) continue;

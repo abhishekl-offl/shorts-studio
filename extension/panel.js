@@ -687,6 +687,7 @@ kbd { font: 10px/1 ui-monospace, Menlo, monospace; padding: 2px 4px; border: 1px
   }
 
   function onKeyDown(e) {
+    if (!e.isTrusted) return; // only keys a person pressed: a page can make up key events
     const inside = inPanel(e);
     if (inside) e.stopImmediatePropagation(); // the page never hears keys pressed in the panel
     if (!inside) {

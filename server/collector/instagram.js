@@ -10,7 +10,15 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The post code in an Instagram link, or null. Works for /p/, /reel/, /reels/, /tv/ and /<user>/p/ links. */
 export function shortcodeFromUrl(url) {
-  const m = /instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/.exec(String(url));
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return null;
+  }
+  // the link must be ON Instagram: another site's address may merely contain "instagram.com/reel/..."
+  if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
+  const m = /^\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/.exec(u.pathname);
   if (!m || !CODE.test(m[2]) || m[2] === 'audio') return null;
   return m[2];
 }

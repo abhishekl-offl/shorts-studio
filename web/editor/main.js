@@ -11,8 +11,12 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const round1 = (v) => Math.round(v * 10) / 10;
 const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 
-async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+async function api(method, url, body, keepalive = false) {
+  const text = body ? JSON.stringify(body) : undefined;
+  // keepalive lets a request finish after the page has gone; browsers allow it only for small bodies (64 KB in all)
+  const r = await fetch(url, { method, keepalive: keepalive && (!text || text.length < 60000), headers: body ? { 'Content-Type': 'application/json' } : {}, body: text }).catch(() => {
+    throw new Error('Shorts Studio is not running. Start it again.');
+  });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -32,6 +36,8 @@ class App {
 
   async init() {
     this.id = new URLSearchParams(location.search).get('p');
+    // the id goes into request addresses: take only a plain project name
+    if (this.id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(this.id)) this.id = null;
     if (!this.id) return this.listProjects();
     const [loaded, lib] = await Promise.all([api('GET', `/api/projects/${this.id}`), api('GET', '/api/sounds'), loadFonts()]);
     this.sounds = lib.sounds;
@@ -64,7 +70,13 @@ class App {
     this.bindKeys();
     // warm up the sounds so the first play is complete
     for (const t of loaded.project.tracks) if (t.type === 'audio') for (const it of t.items) this.preview.buffer(it.src).catch(() => {});
-    window.addEventListener('beforeunload', () => this.flushEdit());
+    // Leaving, reloading or closing: finish the open edit, then send what is not on disk yet, at once.
+    window.addEventListener('pagehide', () => {
+      this.flushEdit();
+      this.endTry();
+      if (this.unsaved) this.saveNow(true);
+      this.sendJudgments(true);
+    });
   }
 
   async listProjects() {
@@ -137,6 +149,7 @@ class App {
     if (id === this.state.selected) return;
     this.flushEdit();
     this.state.selected = id;
+    this.inspector.filter = ''; // a search typed for one sound must not hide the list of the next
     this.timeline.render();
     this.inspector.render(true);
   }
@@ -164,10 +177,13 @@ class App {
     if (!this.editing) return;
     const p = clone(this.editing.before);
     fn(p);
+    M.fitMusic(p); // music that runs to the end of the video keeps doing so, whatever was edited
     this.setProject(p);
+    this.save(); // words and numbers are on disk while they are typed, not only when the box is left
   }
 
-  commit(label, judge) {
+  /** keepPanel: the edit came from a box in the side panel, so the panel is left alone and the cursor stays. */
+  commit(label, judge, { keepPanel = false } = {}) {
     const e = this.editing;
     if (!e) return;
     this.editing = null;
@@ -182,7 +198,8 @@ class App {
     this.judge(events);
     this.afterCut(e.before, after);
     this.save();
-    this.inspector.render(true);
+    if (keepPanel) this.inspector.refreshHead();
+    else this.inspector.render(true);
     this.timeline.render();
     this.updateBar();
   }
@@ -237,17 +254,22 @@ class App {
 
   // ---- saving ----
   save() {
+    this.unsaved = (this.unsaved || 0) + 1; // changes that are not on disk yet
     $('#saved').textContent = 'Saving';
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.saveNow(), 400);
   }
 
-  async saveNow() {
+  async saveNow(leaving = false) {
     clearTimeout(this.saveTimer);
-    if (this.trying) return;
+    const upTo = this.unsaved;
     try {
-      await api('PUT', `/api/projects/${this.id}`, this.state.project);
-      $('#saved').textContent = 'Saved';
+      // while a sound is being tried the page shows a temporary copy: the real cut is what gets saved
+      await api('PUT', `/api/projects/${this.id}`, this.trying ? this.trying.before : this.state.project, leaving);
+      if (this.unsaved === upTo) {
+        this.unsaved = 0;
+        $('#saved').textContent = 'Saved';
+      }
     } catch (err) {
       $('#saved').textContent = `Not saved: ${err.message}`;
     }
@@ -258,19 +280,23 @@ class App {
     if (!events.length) return;
     this.pendingJudgments.push(...events);
     clearTimeout(this.judgeTimer);
-    this.judgeTimer = setTimeout(async () => {
-      const batch = this.pendingJudgments.splice(0);
-      try {
-        const r = await api('POST', '/api/judgments', { project: this.id, events: batch });
-        if (r.learned) this.learned = r.learned;
-      } catch (err) {
-        console.warn('judgments not saved', err);
-        this.pendingJudgments.unshift(...batch);
-      }
-    }, 600);
+    this.judgeTimer = setTimeout(() => this.sendJudgments(), 600);
   }
 
-  /** After a sound's used part changed: keep a saved cut up to date, or offer to save one. */
+  async sendJudgments(leaving = false) {
+    clearTimeout(this.judgeTimer);
+    const batch = this.pendingJudgments.splice(0);
+    if (!batch.length) return;
+    try {
+      const r = await api('POST', '/api/judgments', { project: this.id, events: batch }, leaving);
+      if (r.learned) this.learned = r.learned;
+    } catch (err) {
+      console.warn('judgments not saved', err);
+      this.pendingJudgments.unshift(...batch);
+    }
+  }
+
+  /** After a sound's used part changed: offer to save the new cut. A saved cut changes only when he asks. */
   afterCut(before, after) {
     for (const t of after.tracks) {
       if (t.type !== 'audio') continue;
@@ -278,22 +304,23 @@ class App {
         if (!it.sound || it.fit_video) continue;
         const b = M.findItem(before, it.id)?.item;
         if (!b || b.sound !== it.sound || (Math.abs(b.in - it.in) < 0.002 && Math.abs(b.out - it.out) < 0.002)) continue;
-        const saved = this.cuts[it.sound];
-        const wasSaved = saved && Math.abs(saved.in - b.in) < 0.002 && Math.abs(saved.out - b.out) < 0.002;
-        if (wasSaved) this.rememberCut(it.id, true, { quiet: true });
-        else this.toast(`Cut changed for ${this.soundName(it.sound)}.`, { action: 'Always use this cut', onAction: () => this.rememberCut(it.id, true) });
+        this.toast(`Cut changed for ${this.soundName(it.sound)}.`, { action: 'Always use this cut', onAction: () => this.rememberCut(it.id, true) });
       }
     }
   }
 
-  async rememberCut(id, on, { quiet = false } = {}) {
+  async rememberCut(id, on) {
+    this.endTry(); // while a sound is being tried the page holds a temporary copy: the cut to save is the real one
     const f = M.findItem(this.state.project, id);
     if (!f?.item.sound) return;
     const { item, track } = f;
     const url = `/api/cuts/${encodeURIComponent(item.sound)}`;
-    this.cuts = on ? await api('PUT', url, { in: item.in, out: item.out, project: this.id }) : await api('DELETE', url);
-    if (on) this.judge([{ type: 'cut', role: track.role, sound: item.sound, in: item.in, out: item.out, remembered: true }]);
-    if (!quiet) this.toast(on ? `Saved. ${this.soundName(item.sound)} will always use this cut.` : `Removed the saved cut for ${this.soundName(item.sound)}.`);
+    // Music that runs to the end of the video stops where this reel stops, which he did not choose:
+    // only its starting point is remembered.
+    const out = item.fit_video ? item.srcDur || item.out : item.out;
+    this.cuts = on ? await api('PUT', url, { in: item.in, out, project: this.id }) : await api('DELETE', url);
+    if (on) this.judge([{ type: 'cut', role: track.role, sound: item.sound, in: item.in, out, remembered: true }]);
+    this.toast(on ? `Saved. ${this.soundName(item.sound)} will always use this cut.` : `Removed the saved cut for ${this.soundName(item.sound)}.`);
     this.inspector.render(true);
   }
 
@@ -302,6 +329,7 @@ class App {
       const it = M.findItem(p, id).item;
       it.in = 0;
       it.out = it.srcDur || it.out;
+      M.fitMusic(p); // music that runs to the end of the video still ends there
     });
   }
 
@@ -311,6 +339,7 @@ class App {
       const c = this.cuts[it.sound];
       it.in = c.in;
       it.out = c.out;
+      it.max_out = c.out;
     });
   }
 
@@ -326,8 +355,8 @@ class App {
     const f = M.findItem(this.state.project, id);
     if (!f) return;
     const events = [];
-    const note = (it, track) => {
-      if (it.type === 'audio' && it.sound) events.push({ type: 'remove', role: track.role, sound: it.sound, placed_by: it.slot?.picked_by || 'owner', slot: { when: it.slot?.when || [], moment: it.slot?.moment || '' } });
+    const note = (it, track, withClip = false) => {
+      if (it.type === 'audio' && it.sound) events.push({ type: 'remove', role: track.role, sound: it.sound, placed_by: it.slot?.picked_by || 'owner', ...(withClip ? { with_clip: true } : {}), slot: { when: it.slot?.when || [], moment: it.slot?.moment || '' } });
     };
     this.beginEdit('Delete');
     this.draft((p) => {
@@ -339,7 +368,7 @@ class App {
           if (t.type === 'video') continue;
           t.items = t.items.filter((it) => {
             if (!riders.has(it.id)) return true;
-            note(it, t);
+            note(it, t, true); // it went with its clip: no judgment of the sound itself
             return false;
           });
         }
@@ -368,7 +397,10 @@ class App {
             const applied = M.trimEdge(item, edge, M.quantize(delta, fps));
             if (edge === 'l' && item.type === 'clip') headTrim.set(item.id, applied);
           });
-        } else M.trimEdge(item, edge, delta);
+        } else {
+          M.trimEdge(item, edge, delta);
+          if (item.fit_video && edge === 'r') item.fit_video = false; // he set where the music ends
+        }
       },
       (before, after) => {
         const b = M.findItem(before, id).item;
@@ -398,7 +430,7 @@ class App {
     item.in = cut ? cut.in : this.leadOf(s);
     // music keeps its length. A sound effect uses its saved cut; without one it keeps the length of the place
     // it goes into when the old sound had been cut short to fit there, else it plays whole.
-    const fitted = old && length < old.seconds - 0.05;
+    const fitted = old && length < old.seconds - this.leadOf(old) - 0.05; // from where it really starts to its end is whole, not cut short
     const last = cut ? cut.out : s.seconds; // a saved cut also says where the sound must stop
     if (track.role === 'music' || (fitted && !cut)) item.out = Math.min(last, item.in + length);
     else item.out = last;
@@ -406,7 +438,11 @@ class App {
     else delete item.max_out;
     const learnedDb = this.learned?.sounds?.[file]?.level_db;
     if (learnedDb != null) item.gain_db = learnedDb;
-    else if (old?.mean_db != null && s.mean_db != null) item.gain_db = M.clamp(round1((item.gain_db ?? 0) + (old.mean_db - s.mean_db)), -40, 12);
+    else if (old?.mean_db != null && s.mean_db != null) {
+      const matched = (item.gain_db ?? 0) + (old.mean_db - s.mean_db);
+      const ceiling = s.peak_db != null ? 0 - s.peak_db : Infinity; // the level at which its loudest point reaches full scale
+      item.gain_db = M.clamp(round1(Math.min(matched, ceiling)), -40, 12);
+    }
   }
 
   replaceSound(id, file, meta) {
@@ -470,7 +506,7 @@ class App {
         track.items.push(item);
         M.fitMusic(p);
       },
-      () => [{ type: 'add', role, sound: file, at: round1(this.time()), slot: { when: s.when } }],
+      () => [{ type: 'add', role, sound: file, at: role === 'music' ? 0 : round1(this.time()), slot: { when: s.when } }],
     );
     this.select(id);
   }
@@ -547,14 +583,16 @@ class App {
       const fps = this.state.project.fps;
       const step = (n) => this.seek(M.quantize(this.time(), fps) + n / fps);
       const sel = this.state.selected || M.videoItemAt(this.state.project, this.time())?.id;
+      // not while a button, slider or box in the side panel has the keyboard: there the key belongs to that control
+      const removeSelected = () => this.state.selected && !(el && el.closest && el.closest('.ed-side')) && this.remove(this.state.selected);
       const keys = {
         ' ': () => $('#play').click(),
         ArrowLeft: () => step(e.shiftKey ? -10 : -1),
         ArrowRight: () => step(e.shiftKey ? 10 : 1),
         Home: () => this.seek(0),
         End: () => this.seek(M.totalDuration(this.state.project)),
-        Delete: () => this.state.selected && this.remove(this.state.selected),
-        Backspace: () => this.state.selected && this.remove(this.state.selected),
+        Delete: () => removeSelected(),
+        Backspace: () => removeSelected(),
         '[': () => sel && this.trimToPlayhead(sel, 'l'),
         ']': () => sel && this.trimToPlayhead(sel, 'r'),
         '=': () => $('#zoom-in').click(),

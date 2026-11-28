@@ -3,14 +3,36 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { cfg } from './config.js';
 
+// A command with a time limit runs as its own process group. yt-dlp_macos is a launcher: the work is done by a
+// second process it starts (and that one may start ffmpeg), so stopping the launcher alone stops nothing.
+const timedGroups = new Set();
+function stopGroup(pid) {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+}
+// A group of its own no longer hears the Terminal window closing, so stop what is left when the server stops.
+process.on('exit', () => timedGroups.forEach(stopGroup));
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(sig, () => {
+    timedGroups.forEach(stopGroup);
+    process.kill(process.pid, sig); // then stop as usual
+  });
+}
+
 /** Run a command to completion. Resolves {code, stdout, stderr}; rejects only if it cannot start. */
 export function run(cmd, args, { input, onStderr, timeoutMs } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], detached: !!timeoutMs });
     const out = [];
     const err = [];
     let timer;
-    if (timeoutMs) timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    if (timeoutMs && child.pid) {
+      timedGroups.add(child.pid);
+      timer = setTimeout(() => stopGroup(child.pid), timeoutMs);
+    }
     child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => {
       err.push(d);
@@ -19,6 +41,7 @@ export function run(cmd, args, { input, onStderr, timeoutMs } = {}) {
     child.on('error', reject);
     child.on('close', (code) => {
       clearTimeout(timer);
+      timedGroups.delete(child.pid);
       resolve({ code, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString() });
     });
     if (input) child.stdin.write(input);

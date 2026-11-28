@@ -43,7 +43,7 @@ export async function register(app) {
   app.get('/api/frame', async (req, res, { query }) => {
     const file = resolveSrc(query.p || '');
     const t = Math.max(0, Math.round(Number(query.t || 0) * 10) / 10);
-    const h = Math.min(360, Math.max(36, Number(query.h || 96)));
+    const h = Math.round(Math.min(360, Math.max(36, Number(query.h) || 96))); // whole numbers only: one cache file per size
     const out = path.join(cacheDir('frames'), `${keyFor(file, t, h)}.jpg`);
     if (!fs.existsSync(out)) await ffmpeg(['-ss', String(t), '-i', file, '-frames:v', '1', '-vf', `scale=-2:${h}`, '-q:v', '5', out]);
     sendFile(req, res, out, { cache: 'private, max-age=86400' });

@@ -16,7 +16,9 @@ function h(tag, props = {}, ...kids) {
 }
 
 async function api(method, url, body) {
-  const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }).catch(() => {
+    throw new Error('Shorts Studio is not running. Start it again.');
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `That did not work (${res.status}).`);
   return data;

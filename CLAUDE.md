@@ -36,7 +36,7 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 6. **Every sound gets a `slot`:** `when` (tags from the library's own vocabulary that describe this moment), `moment` (one plain sentence he will read), `alts` (3 to 5 runners-up in order, each with a short plain `why`), `picked_by: "claude"`. The editor shows `alts` first when he clicks the sound.
 7. **Cuts:** a sound with a saved cut is always used with that cut. Otherwise start a sound effect at its `lead` (`warmLeads()` in `server/editor/sounds.js`), so its attack lands on the frame it is placed at.
 8. `node cli.js baseline <id>` if you revised the cut after first opening it, so the baseline is what he was actually handed. Then give him `http://127.0.0.1:4777/editor/?p=<id>`.
-9. **Export only on his word:** `node cli.js export <id>` (server running), or he presses Export. Afterwards read the `export` judgment: it lists what he kept, swapped, removed, added, re-cut and moved. For a render that is only your own check, use `node cli.js export <id> --check`: it records nothing, so your tests are never mistaken for his choices.
+9. **Export only on his word:** `node cli.js export <id>` (server running), or he presses Export. Afterwards read the `export` judgment: it lists what he kept, swapped, removed, added, muted, re-cut and moved (moved against the picture, not sounds that rode along with their clip). For a render that is only your own check, use `node cli.js export <id> --check`: it records nothing, so your tests are never mistaken for his choices.
 
 ## Project file
 ```
@@ -52,12 +52,13 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
     { id: "music", type: "audio", role: "music", items: [ audio ] },
     { id: "sfx",   type: "audio", role: "sfx",   items: [ audio ] } ] }
 
-audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fade_out?, fit_video?, slot?, caption? }
+audio = { id, type: "audio", src, sound?, start, in, out, gain_db, fade_in?, fade_out?, fit_video?, max_out?, anchor?, slot?, caption? }
 ```
-- The video track is packed end to end; `start` is recomputed. Everything else is placed freely by `start`.
+- The video track is packed end to end: write each item's `start` as the end of the item before it (the first is 0). Nothing repacks a file written by hand; the editor recomputes `start` only when he changes the video track. Everything else is placed freely by `start`.
 - Footage always plays at normal speed. To give the voice more time, hold a frame (`freeze`).
 - `view: { from: [x, y, w, h], to: [x, y, w, h] }` is the part of the source frame shown, in source pixels, easing from one to the other (a push-in). Absent means fill the frame (crop to fit), or with `fit: "contain"` show the whole picture with black bars.
 - `sound` is the file name in the sound library (then `src` is `sfx:<file>`). `fit_video: true` makes music run to the end of the video, never past `max_out` (set it to the saved cut's end when the track has one).
+- A sound placed on a change of clip (a whoosh on the cut) gets `anchor: "cut"`: it then stays with that cut when the clip before it gets shorter or longer, and is not deleted with that clip. Without it a sound stays on the moment of the footage it starts in.
 - A voice item's `caption: { group, words: [{ w, s, e }] }` (seconds into its file) feeds the diary page when `captions.style` is `diary`; a new `group` starts a new line.
 - Text styles are in `web/editor/overlays.js` (`TEXT_STYLES`). Timeline rules are in `web/editor/model.js`, with tests.
 

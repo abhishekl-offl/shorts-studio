@@ -4,7 +4,8 @@
 //
 // Judgment types (see web/editor/main.js for where each is sent):
 //   replace     he swapped one sound for another            {role, from, to, to_tier, to_rank, slot}
-//   remove      he deleted a sound that was placed for him  {role, sound, slot, placed_by}
+//   remove      he deleted a sound                          {role, sound, slot, placed_by, with_clip?}
+//               (with_clip: it went with a clip he deleted, so it says nothing about the sound)
 //   add         he added a sound himself                    {role, sound, at, slot}
 //   gain        he changed a level                          {role, sound|src, from_db, to_db}
 //   cut         he trimmed a sound                          {role, sound, in, out, remembered}
@@ -19,6 +20,7 @@
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
 import { appendJsonl, readJsonl, writeJson, readJson } from '../lib/store.js';
+import { anchorOf, videoTrack } from '../../web/editor/model.js';
 
 const logFile = () => path.join(cfg.dataDir, 'taste', 'judgments.jsonl');
 const learnedFile = () => path.join(cfg.dataDir, 'taste', 'learned.json');
@@ -63,6 +65,12 @@ export function summarise(all) {
   const finalLevels = {}; // role -> [dB] from exports
   const soundLevels = {}; // file -> [dB] from exports
   const S = (f) => (sounds[f] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
+  // what each of his own placings of a sound counted as, per project, latest last (so a delete can take it back)
+  const placed = new Map();
+  const place = (e, file, count) => {
+    const k = `${e.project}|${file}`;
+    placed.set(k, [...(placed.get(k) || []), { count, when: e.slot?.when }]);
+  };
   const W = (tags, f, n) => {
     for (const t of tags || []) {
       const k = norm(t);
@@ -74,16 +82,27 @@ export function summarise(all) {
     if (e.type === 'replace') {
       S(e.to).picked++;
       S(e.from).replaced++;
+      place(e, e.to, 'picked');
       W(e.slot?.when, e.to, 1);
       W(e.slot?.when, e.from, -1);
       const k = `${e.from}>${e.to}`;
       swaps.set(k, (swaps.get(k) || 0) + 1);
+    } else if (e.type === 'remove' && e.sound && e.with_clip) {
+      // it went with the clip he deleted: no judgment of the sound
     } else if (e.type === 'remove' && e.sound && e.placed_by === 'claude') {
       S(e.sound).removed++;
       W(e.slot?.when, e.sound, -1);
+    } else if (e.type === 'remove' && e.sound) {
+      // he put it there himself and took it out again: that add or swap no longer counts in its favour
+      const mine = placed.get(`${e.project}|${e.sound}`)?.pop();
+      if (mine) {
+        S(e.sound)[mine.count]--;
+        W(mine.when, e.sound, -1);
+      }
     } else if (e.type === 'add' && e.sound) {
       S(e.sound).added++;
       W(e.slot?.when, e.sound, 1);
+      place(e, e.sound, 'added');
     } else if (e.type === 'export' && e.summary) {
       for (const k of e.summary.kept || []) S(k).kept++;
       for (const [role, list] of Object.entries(e.summary.levels || {})) (finalLevels[role] ||= []).push(...list);
@@ -105,12 +124,24 @@ export function summarise(all) {
 
 /** What changed between the first cut and the cut being exported. Stored with the export judgment. */
 export function diffAgainstBaseline(baseline, project) {
-  const audio = (p) => p.tracks.filter((t) => t.type === 'audio').flatMap((t) => t.items.map((it) => ({ ...it, role: t.role })));
+  const audio = (p) => p.tracks.filter((t) => t.type === 'audio').flatMap((t) => t.items.map((it) => ({ ...it, role: t.role, silent: !!(t.muted || it.muted) })));
   const before = new Map(audio(baseline).map((it) => [it.id, it]));
   const after = audio(project);
   const afterIds = new Set(after.map((it) => it.id));
-  const summary = { kept: [], swapped: [], removed: [], added: [], levels: {}, sound_levels: {}, cuts: [], moved: [] };
+  const summary = { kept: [], swapped: [], removed: [], added: [], muted: [], levels: {}, sound_levels: {}, cuts: [], moved: [] };
+  // where a sound sits against the video: on which item, and at which moment of it (for a clip, of its footage)
+  const where = (p, it) => {
+    const v = videoTrack(p)?.items || [];
+    const a = anchorOf(v, it);
+    if (!a) return null;
+    const host = v.find((x) => x.id === a.host);
+    return { host: a.host, at: a.offset + (host && host.type === 'clip' && !a.cut ? host.in : 0) };
+  };
   for (const it of after) {
+    if (it.silent) {
+      if (it.sound) summary.muted.push(it.sound); // switched off: it is not in the exported video, so it teaches nothing
+      continue;
+    }
     (summary.levels[it.role] ||= []).push(it.gain_db ?? 0);
     if (it.sound) summary.sound_levels[it.sound] = it.gain_db ?? 0;
     const b = before.get(it.id);
@@ -120,8 +151,13 @@ export function diffAgainstBaseline(baseline, project) {
     }
     if (it.sound && b.sound === it.sound) summary.kept.push(it.sound);
     else if (it.sound && b.sound) summary.swapped.push({ from: b.sound, to: it.sound });
-    if (it.sound && b.sound === it.sound && (Math.abs(b.in - it.in) > 0.01 || Math.abs(b.out - it.out) > 0.01)) summary.cuts.push({ sound: it.sound, from: [b.in, b.out], to: [it.in, it.out] });
-    if (it.sound && Math.abs(b.start - it.start) > 0.03) summary.moved.push({ sound: it.sound, delta: Math.round((it.start - b.start) * 1000) / 1000 });
+    // music that runs to the end of the video changes length with the video: that is not a cut he made
+    if (it.sound && !it.fit_video && b.sound === it.sound && (Math.abs(b.in - it.in) > 0.01 || Math.abs(b.out - it.out) > 0.01)) summary.cuts.push({ sound: it.sound, from: [b.in, b.out], to: [it.in, it.out] });
+    // moved means moved against the picture: a sound that rode along with its clip has not moved
+    const was = where(baseline, b);
+    const now = where(project, it);
+    const delta = was && now && was.host === now.host ? now.at - was.at : it.start - b.start;
+    if (it.sound && !it.fit_video && Math.abs(delta) > 0.03) summary.moved.push({ sound: it.sound, delta: Math.round(delta * 1000) / 1000 });
   }
   for (const [id, b] of before) if (!afterIds.has(id) && b.sound) summary.removed.push(b.sound);
   const vid = (p) => p.tracks.find((t) => t.type === 'video')?.items || [];

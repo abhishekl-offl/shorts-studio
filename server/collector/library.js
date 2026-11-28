@@ -94,9 +94,11 @@ export class Library {
     const [clip] = data.clips.splice(i, 1);
     const trashDir = path.join(this.dir, 'trash');
     fs.mkdirSync(trashDir, { recursive: true });
+    const stamp = Date.now();
     for (const rel of [clip.file, clip.thumb]) {
       const from = rel && path.join(this.dir, rel);
-      if (from && fs.existsSync(from)) fs.renameSync(from, path.join(trashDir, `${Date.now()}_${path.basename(rel)}`));
+      // the folder goes into the name: a photo and its thumbnail are both called <id>.jpg
+      if (from && fs.existsSync(from)) fs.renameSync(from, path.join(trashDir, `${stamp}_${rel.replace(/\//g, '_')}`));
     }
     const logFile = path.join(trashDir, 'trashed.json');
     const log = readJson(logFile, []);
