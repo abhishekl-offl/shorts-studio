@@ -21,6 +21,7 @@ import { probe } from '../server/lib/ff.js';
 import { readJson, writeJson } from '../server/lib/store.js';
 import { createProject, projectDir, saveProject } from '../server/editor/projects.js';
 import { loadReactions, warmReactionLeads } from '../server/editor/reactions.js';
+import { peaks } from '../server/editor/peaks.js';
 import { loadCuts, loadSounds, warmLeads } from '../server/editor/sounds.js';
 import { trackArrow } from '../server/editor/track.js';
 import * as M from '../web/editor/model.js';
@@ -62,7 +63,10 @@ let intro = null;
 if (plan.intro) {
   const voice = plan.intro.voice ? await probe(resolveSrc(plan.intro.voice)) : null;
   const riser = chooseSound('sfx', ['Build-up', 'Transition'], 'The riser under the intro, ending as the first clip starts');
-  const riserLen = riser.best.seconds;
+  // where the riser really ends: the metallic riser's file runs on in silence for 0.86 s after its build-up
+  const env = await peaks(path.join(cfg.sfxLibrary, 'sounds', riser.best.file));
+  const lastLoud = env.peaks.findLastIndex((v) => v >= 0.03);
+  const riserLen = lastLoud >= 0 ? r3(Math.min(riser.best.seconds, (lastLoud + 1) / env.per_second)) : riser.best.seconds;
   const dur = r3(Math.max(riserLen, (voice?.duration || 0) + 0.25, plan.intro.dur || 0));
   const base = created[plan.intro.entry];
   video.push({ id: 'intro', type: 'clip', src: base.src, in: plan.intro.at, out: r3(plan.intro.at + dur), start: 0, gain_db: 0, muted: true, entry: false, blur: plan.intro.blur ?? 40, label: 'Intro (blurred)', ...(base.fit ? { fit: base.fit } : {}) });
@@ -186,8 +190,8 @@ function soundItem(s, { start, gain_db, slot, ...more }) {
 }
 if (intro) {
   if (plan.intro.voice) p.tracks.find((t) => t.id === 'voice').items.push({ id: 'v_intro', type: 'audio', src: plan.intro.voice, start: 0.12, in: 0, out: r3(intro.voice.duration), gain_db: 0, slot: { when: [], moment: 'The intro line in the narration voice', alts: [], picked_by: 'owner' } });
-  // the whole riser, ending as the first clip starts
-  sfx.push({ ...soundItem(intro.riser.best, { start: r3(Math.max(0, intro.dur - intro.riserLen)), gain_db: -8, slot: intro.riser.slot, fade_out: 0.03 }), in: 0, out: intro.riser.best.seconds });
+  // the whole riser, its last sound landing as the first clip starts
+  sfx.push({ ...soundItem(intro.riser.best, { start: r3(Math.max(0, intro.dur - intro.riserLen)), gain_db: -8, slot: intro.riser.slot, fade_out: 0.03 }), in: 0, out: intro.riserLen });
 }
 if (plan.transition !== false) {
   // between entries: his air whoosh (Cinematic Air Whoosh 2, his default transition, 29 Nov 2026) with its peak on the
@@ -214,6 +218,15 @@ for (const { it, best, when } of cutaways) {
   const item = soundItem(s, { start: it.start, gain_db: -8, slot: { when, moment: `The sound for ${best.name}`, alts: [], picked_by: 'claude' }, pair_of: it.id, fade_out: 0.15 });
   sfx.push(item);
   it.pair = item.id;
+}
+
+// a sound still playing when the Short ends fades out on the last frame instead of being cut off (a click)
+{
+  const total = M.totalDuration(p);
+  for (const it of sfx) {
+    const over = r3(it.start + (it.out - it.in) - total);
+    if (over > 0.01) Object.assign(it, { out: r3(it.out - over), fade_out: Math.max(it.fade_out || 0, 0.25) });
+  }
 }
 
 // ---- the arrow: on the person just before the moment, following them ----
