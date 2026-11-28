@@ -3,7 +3,7 @@
 //   app.beginEdit()            start a gesture
 //   app.draft(fn)              redo the gesture from its starting point with fn(project)
 //   app.commit(label, judge)   finish it (undo step, save, judgments); judge(before, after) -> events
-import { clamp, dur, editVideo, end, findItem, quantize, snapPoints, snapTime, totalDuration, trimEdge, videoTrack } from './model.js';
+import { clamp, dur, editVideo, end, findItem, punchlinesOf, quantize, snapPoints, snapTime, totalDuration, trimEdge, videoTrack } from './model.js';
 
 const ROW_H = { video: 70, overlay: 46, graphics: 30, text: 32, audio: 44 }; // height of one lane
 
@@ -264,6 +264,7 @@ export class Timeline {
   // ---- pointer ----
   onDown(e) {
     if (e.button !== 0) return;
+    this.app.endTry(); // a Try shows a temporary copy: what gets dragged is the real item
     const itemEl = e.target.closest('.tl-item');
     this.inner.setPointerCapture(e.pointerId);
     if (!itemEl) {
@@ -273,6 +274,7 @@ export class Timeline {
       return;
     }
     const id = itemEl.dataset.id;
+    if (!findItem(this.app.state.project, id)) return; // it was only in the Try, which is over now
     this.app.select(id);
     const edge = e.target.classList.contains('h-l') ? 'l' : e.target.classList.contains('h-r') ? 'r' : null;
     const { project } = this.app.state;
@@ -319,6 +321,8 @@ export class Timeline {
           const edge0 = d.edge === 'l' ? d.start0 : d.end0;
           trimEdge(item, d.edge, snapTime(edge0 + dt, d.points, tol) - edge0);
           if (item.fit_video && d.edge === 'r') item.fit_video = false; // the owner set where the music ends
+          const pair = d.pairStart0 != null ? findItem(p, item.pair) : null; // a reaction's paired sound starts with it
+          if (pair) pair.item.start = Math.max(0, d.pairStart0 + item.start - d.start0);
         }
       });
       // show the frame at the edge being cut
@@ -331,12 +335,15 @@ export class Timeline {
       this.app.draft((p) => {
         const v = videoTrack(p);
         const from = v.items.findIndex((x) => x.id === d.id);
+        // with "Keep sounds with clips" on, a clip's full-screen punchlines move with it
+        const n = 1 + (linked ? punchlinesOf(v.items, v.items[from]).length : 0);
         editVideo(p, linked, () => {
-          const [moved] = v.items.splice(from, 1);
+          const moved = v.items.splice(from, n);
           // starts still hold the layout from before the drag: the clip lands after every clip whose middle the pointer has passed
           let to = 0;
           for (const other of v.items) if (at > other.start + dur(other) / 2) to++;
-          v.items.splice(to, 0, moved);
+          if (linked && moved[0].type !== 'reaction') while (v.items[to]?.type === 'reaction') to++; // never between another clip and its punchline
+          v.items.splice(to, 0, ...moved);
         });
       });
     } else {

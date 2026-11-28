@@ -120,13 +120,20 @@ export class Library {
     return this.all().filter((c) => (key && c.source?.site === site && c.source?.shortcode === key) || (!key && url && c.source?.url === url));
   }
 
-  /** Add a new record, or replace the one with the same id (keeping its first saved_at). */
+  /**
+   * Add a new record, or replace the one with the same id (a clip saved again after its file went missing).
+   * A replacement keeps the first saved_at, his note when it brings none, and his own watermark answer: an
+   * automatic one never replaces it, and what the check saw of the old file is dropped.
+   */
   put(record) {
     const data = this.#read();
     const now = new Date().toISOString();
     const i = data.clips.findIndex((c) => c.id === record.id);
-    const next = { ...record, saved_at: i >= 0 ? data.clips[i].saved_at : now, updated_at: now };
-    if (i >= 0) data.clips[i] = next;
+    const prev = i >= 0 ? data.clips[i] : null;
+    const next = { ...record, saved_at: prev ? prev.saved_at : now, updated_at: now };
+    if (prev?.note && !record.note) next.note = prev.note;
+    if (prev?.watermark?.by === 'owner' && record.watermark?.by !== 'owner') next.watermark = { ...prev.watermark, auto: null, file_changed_at: now };
+    if (prev) data.clips[i] = next;
     else data.clips.push(next);
     writeJson(this.file, data);
     return next;

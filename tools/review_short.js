@@ -9,7 +9,8 @@ import { cfg } from '../server/lib/config.js';
 import { ffmpeg, probe } from '../server/lib/ff.js';
 import { readJson, writeJson } from '../server/lib/store.js';
 import { checkVideo, latestExport } from '../server/qc/check.js';
-import { captionWords, dur, end, normalizeProject, videoTrack } from '../web/editor/model.js';
+import { captionWords, dur, end, layoutFor, normalizeProject, rankEntries, videoTrack } from '../web/editor/model.js';
+import { plainText } from '../web/editor/overlays.js';
 
 const [id, given] = process.argv.slice(2);
 if (!id) {
@@ -69,10 +70,14 @@ for (const t of project.tracks) {
   for (const it of t.items) {
     if (it.type === 'reaction') events.push({ t: it.start, what: `reaction ${it.reaction} (${it.place})` });
     if (it.type === 'arrow') events.push({ t: it.start, what: 'arrow appears' });
-    if (it.type === 'text') events.push({ t: it.start, what: `text: ${it.text}` });
+    if (it.type === 'text') events.push({ t: it.start, what: `text: ${plainText(it.text)}` });
     if (it.type === 'audio' && t.role === 'sfx') events.push({ t: it.start, what: `sound ${it.sound || it.src}` });
   }
 }
+// a ranking's list labels appear at their clip's start, or label_at seconds into it (after the payoff)
+const labelAt = new Map(videoTrack(project).items.map((x) => [x.id, x.label_at || 0]));
+const entries = project.ranking ? rankEntries(project).map((e) => ({ ...e, label_shown_at: Math.round((e.start + labelAt.get(e.id)) * 1000) / 1000 })) : [];
+for (const e of entries) if (e.label) events.push({ t: e.label_shown_at, what: `rank label: ${e.n}. ${plainText(e.label)}` });
 events.sort((a, b) => a.t - b.t);
 const keyTimes = [...new Set(events.map((e) => Math.round((e.t + 0.15) * 100) / 100))].filter((t) => t < total);
 const loop = [total - 0.1, total - 0.067, total - 0.034, 0];
@@ -90,8 +95,13 @@ const text = project.tracks.filter((t) => t.type === 'text').flatMap((t) => t.it
 const voice = captionWords(project).map((w) => w.w).join(' ');
 const rankItems = text.filter((x) => x.style === 'rank').map((x) => ({ text: x.text, start: x.start, end: end(x) }));
 const changes = events.map((e) => e.t).concat(videoTrack(project).items.map((x) => x.start));
+// what changes on screen, without sounds (the rubric counts visual events)
+const seen = events.filter((e) => !e.what.startsWith('sound ')).map((e) => e.t).concat(videoTrack(project).items.map((x) => x.start));
 const per10 = [];
-for (let s = 0; s < total; s += 10) per10.push({ from: s, to: Math.min(total, s + 10), events: changes.filter((t) => t >= s && t < s + 10).length });
+for (let s = 0; s < total; s += 10) per10.push({ from: s, to: Math.min(total, s + 10), events: changes.filter((t) => t >= s && t < s + 10).length, visual_events: seen.filter((t) => t >= s && t < s + 10).length });
+// the sizes our own words are drawn at (data/layout.json for this format)
+const lay = layoutFor(readJson(path.join(cfg.dataDir, 'layout.json'), {}), project);
+const sizes = { title_px: lay.title?.size, rank_list_number_px: lay.rank_list?.size, rank_list_label_px: lay.rank_list?.label_size, label_px: lay.label?.size, mark_height_px: lay.watermark?.h, mark_name_px: lay.watermark?.h ? Math.round(lay.watermark.h * 0.56) : null };
 const facts = {
   project: id,
   channel: project.channel,
@@ -108,6 +118,8 @@ const facts = {
   clips: videoTrack(project).items.map((x) => ({ type: x.type, start: x.start, length: Math.round(dur(x) * 100) / 100, label: x.label || x.reaction || x.text || '' })),
   text_items: text.map((x) => ({ text: x.text, style: x.style, start: x.start, end: end(x), size: x.size || null })),
   rank_numbers: rankItems,
+  ranking: project.ranking ? { title: plainText(project.ranking.title), style: project.ranking.style || lay.rank_style || 'big', count: project.ranking.count || 'down', entries } : null,
+  text_sizes: sizes,
   reactions: project.tracks.flatMap((t) => t.items.filter((x) => x.type === 'reaction').map((x) => ({ reaction: x.reaction, place: x.place, start: x.start, length: x.dur, sound: x.sound }))),
   arrows: project.tracks.flatMap((t) => t.items.filter((x) => x.type === 'arrow').map((x) => ({ start: x.start, length: x.dur, positions: (x.keys || []).length }))),
   transcript: voice || null,

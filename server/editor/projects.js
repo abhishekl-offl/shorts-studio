@@ -108,12 +108,20 @@ export function freeProjectId(name) {
  * Start a project with clips in order, each at full length. `clips` are clip library ids (ig_...) or media
  * references (yt:..., clip:...). Returns the project. Throws an HttpError the page can show.
  */
+/** True when the clip's watermark check found a mark or may have (and he did not answer no himself). */
+export const hasMark = (clip) => {
+  const wm = clip?.watermark;
+  return !!wm && (wm.status === 'found' || (wm.status === 'unsure' && wm.by !== 'owner'));
+};
+
 export async function createProject({ id, name, format = 'ranking', channel = 'unreal', clips = [] }) {
   if (!clips.length) throw new HttpError(400, 'Pick at least one clip.');
   id = id || freeProjectId(name);
   if (fs.existsSync(path.join(projectDir(id), 'project.json'))) throw new HttpError(409, `There is already a project called ${id}.`);
   const library = readJson(path.join(cfg.clipLibrary, 'clips.json'), { clips: [] });
   const byId = new Map((Array.isArray(library) ? library : library.clips || []).map((c) => [c.id, c]));
+  // the category names he reads ("Close call"), not the ids the library stores
+  const catName = new Map((readJson(path.join(cfg.dataDir, 'categories.json'), { categories: [] }).categories || []).map((c) => [c.id, c.name]));
   const tracks = emptyTracks();
   const video = tracks[0].items;
   let start = 0;
@@ -124,7 +132,8 @@ export async function createProject({ id, name, format = 'ranking', channel = 'u
     if (!fs.existsSync(file)) throw new HttpError(404, `${ref} is not in the clip library.`);
     const info = await probe(file);
     if (!info.hasVideo) throw new HttpError(400, `${ref} has no picture.`);
-    const wide = info.width / info.height > (1080 / 1920) * 1.25; // landscape or square: show all of it rather than crop
+    // its category and account, or the name of its file when it has neither (a clip dropped into the folder)
+    const what = clip && ([catName.get(clip.category), clip.source?.username && `@${clip.source.username}`].filter(Boolean).join(' ') || path.basename(clip.file).replace(/\.[^.]+$/, ''));
     video.push({
       id: `v${i + 1}`,
       type: 'clip',
@@ -133,9 +142,10 @@ export async function createProject({ id, name, format = 'ranking', channel = 'u
       out: Math.round(info.duration * 1000) / 1000,
       start: Math.round(start * 1000) / 1000,
       gain_db: 0,
-      ...(wide ? { fit: 'contain' } : {}),
-      label: clip ? `${i + 1}. ${clip.category}${clip.source?.username ? ` @${clip.source.username}` : ''}` : `Clip ${i + 1}`,
+      label: clip ? `${i + 1}. ${what}` : `Clip ${i + 1}`,
       ...(clip ? { clip_id: clip.id } : {}),
+      // another creator's mark (found, or maybe there) must never be cropped away: show such a clip whole
+      ...(hasMark(clip) ? { fit: 'contain' } : {}),
     });
     start += info.duration;
   }

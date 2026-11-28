@@ -81,6 +81,7 @@ export class StageEdit {
     if (!role || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    this.app.endTry(); // a Try shows a temporary copy: put the real cut back before reading what is dragged
     const t = this.app.time();
     const it = this.selected(t);
     if (!it) return;

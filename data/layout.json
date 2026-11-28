@@ -1,18 +1,175 @@
 {
- "note": "Layout of a 1080 x 1920 Short. Safe zones are areas YouTube's own buttons and text cover. First values are common defaults; they are replaced by the research in research/shorts_layout_2026-11-28/REPORT.md.",
- "frame": { "w": 1080, "h": 1920 },
- "safe": { "top": 160, "bottom": 400, "left": 40, "right": 150 },
+ "note": "Layout of a 1080 x 1920 Short, 28 Nov 2026. Safe zones: Devan Seenath's schematic (measured) and the retention rubric (iPhone side crop, text band). Ranking template: the structure of Aura Shorts (title band, clip below, rank list on the left that fills in), in our own font, colours and mark. Sources: research/shorts_layout_2026-11-28/. Title and mark never overlap: a title is at most 2 lines (it gets smaller to fit); in a ranking the mark sits under the title in the band, elsewhere the title sits below the mark.",
+ "frame": {
+  "w": 1080,
+  "h": 1920
+ },
+ "safe": {
+  "top": 240,
+  "bottom": 400,
+  "left": 60,
+  "right": 120
+ },
+ "text_band": {
+  "x0": 96,
+  "x1": 960,
+  "x1_beside_buttons": 880,
+  "y0": 240,
+  "y1": 1520
+ },
  "ui_zones": [
-  { "name": "top bar", "x": 0, "y": 0, "w": 1080, "h": 160 },
-  { "name": "title, channel and description", "x": 0, "y": 1520, "w": 1080, "h": 400 },
-  { "name": "like, comment and share buttons", "x": 930, "y": 860, "w": 150, "h": 1060 }
+  {
+   "name": "top of the screen (phone camera and YouTube's icons)",
+   "x": 0,
+   "y": 0,
+   "w": 1080,
+   "h": 240
+  },
+  {
+   "name": "title, channel and description",
+   "x": 0,
+   "y": 1520,
+   "w": 1080,
+   "h": 400
+  },
+  {
+   "name": "like, comment and share buttons",
+   "x": 880,
+   "y": 720,
+   "w": 200,
+   "h": 1200
+  },
+  {
+   "name": "right edge",
+   "x": 960,
+   "y": 240,
+   "w": 120,
+   "h": 480
+  },
+  {
+   "name": "left edge (cut off on tall phones)",
+   "x": 0,
+   "y": 240,
+   "w": 60,
+   "h": 1280
+  }
  ],
- "clip_area": { "x": 0, "y": 480, "w": 1080, "h": 960 },
- "title": { "x": 540, "y": 300, "w": 960, "font": "Raleway", "weight": 800, "size": 84, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 12 },
- "rank": { "x": 90, "y": 560, "size": 150, "font": "Raleway", "weight": 800, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 14 },
- "label": { "x": 540, "y": 1440, "w": 900, "font": "Raleway", "weight": 700, "size": 60, "color": "#FFFFFF", "stroke": "#000000", "stroke_w": 10 },
- "arrow": { "color": "#FF1F1F", "stroke": "#FFFFFF", "stroke_w": 10, "length": 260, "width": 120 },
- "watermark": { "corner": "top-left", "x": 48, "y": 180, "h": 64, "opacity": 0.85 },
- "reaction_over": { "w": 420, "margin": 40, "corner": "top-right" },
- "reaction_after": { "fit": "blur" }
+ "title": {
+  "x": 540,
+  "y": 400,
+  "w": 840,
+  "font": "Raleway",
+  "weight": 700,
+  "size": 64,
+  "color": "#FFFFFF",
+  "stroke": null,
+  "stroke_w": 0,
+  "accent": "#00E5FF",
+  "accent2": "#FF2BD6",
+  "max_lines": 2,
+  "min_size": 44
+ },
+ "rank": {
+  "x": 540,
+  "y": 640,
+  "w": 760,
+  "font": "Raleway",
+  "weight": 700,
+  "size": 170,
+  "color": "#FFFFFF",
+  "stroke": "#000000",
+  "stroke_w": 16
+ },
+ "rank_list": {
+  "x": 104,
+  "y0": 790,
+  "y_last_max": 1480,
+  "gap": 140,
+  "size": 72,
+  "label_size": 48,
+  "w": 700,
+  "colors": [
+   "#FFD84D",
+   "#00E5FF",
+   "#FF2BD6"
+  ],
+  "stroke_w": 7,
+  "past_label_opacity": 0.45
+ },
+ "label": {
+  "x": 488,
+  "y": 1380,
+  "w": 780,
+  "font": "Raleway",
+  "weight": 700,
+  "size": 58,
+  "color": "#FFFFFF",
+  "stroke": "#000000",
+  "stroke_w": 10
+ },
+ "arrow": {
+  "color": "#FF2A2A",
+  "edge": "#000000",
+  "edge_depth": 14,
+  "stroke": "#000000",
+  "stroke_w": 4,
+  "length": 230,
+  "width": 150,
+  "pulse": 0.15,
+  "pulse_s": 0.8,
+  "fade_in": 0.13,
+  "default_dur": 1.2
+ },
+ "watermark": {
+  "corner": "top-left",
+  "x": 96,
+  "y": 256,
+  "h": 56,
+  "opacity": 0.85
+ },
+ "reaction_over": {
+  "w": 420,
+  "margin": 30,
+  "corner": "top-right"
+ },
+ "reaction_after": {
+  "fit": "blur"
+ },
+ "formats": {
+  "ranking": {
+   "band": {
+    "color": "#0B0B12",
+    "h": 460
+   },
+   "clip_area": {
+    "x": 0,
+    "y": 460,
+    "w": 1080,
+    "h": 1460
+   },
+   "watermark": {
+    "corner": "top-center",
+    "x": 0,
+    "y": 392,
+    "h": 56,
+    "opacity": 0.9
+   },
+   "rank_style": "list",
+   "title": {
+    "y": 310,
+    "size": 68,
+    "w": 840
+   }
+  },
+  "oops_diary": {
+   "clip_area": null,
+   "watermark": {
+    "corner": "top-left",
+    "x": 96,
+    "y": 256,
+    "h": 56,
+    "opacity": 0.85
+   }
+  }
+ }
 }

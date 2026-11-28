@@ -37,8 +37,12 @@ export function loadReactions() {
       width: Number(r.width) || null,
       height: Number(r.height) || null,
     }));
+  // a measured lead counts only for the file it was measured on, by the current way of measuring
   const leads = readLeads();
-  for (const r of items) if (r.alpha && leads[r.alpha]?.lead != null) r.lead = leads[r.alpha].lead;
+  for (const r of items) {
+    const L = r.alpha && leads[r.alpha];
+    if (L?.lead != null && L.v === LEAD_V && L.mtime === fs.statSync(path.join(cfg.reactionLibrary, r.alpha.slice(3))).mtimeMs) r.lead = L.lead;
+  }
   cache = { mtimeMs, data: { how_to_pick: lib.how_to_pick || [], items } };
   return cache.data;
 }
@@ -48,21 +52,25 @@ export function loadReactions() {
 // clip has to start where something shows, or its slot shows nothing. Measured once per file and kept on disk.
 const leadsFile = () => path.join(cfg.localDir, 'cache', 'reaction_leads.json');
 const readLeads = () => readJson(leadsFile(), {});
+const LEAD_V = 2; // the way of measuring; leads measured an older way are measured again
 
-function measureLead(file) {
+/** Seconds until something shows: the first frame (10 a second, at 256 x 144) with at least 20 pixels showing. */
+export function measureLead(file) {
   return new Promise((resolve) => {
-    const W = 64;
-    const child = spawn(cfg.ffmpeg, ['-v', 'error', '-c:v', 'libvpx-vp9', '-i', file, '-vf', `fps=10,scale=${W}:36,format=yuva420p,extractplanes=a`, '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const W = 256;
+    const H = 144;
+    const child = spawn(cfg.ffmpeg, ['-v', 'error', '-c:v', 'libvpx-vp9', '-i', file, '-vf', `fps=10,scale=${W}:${H},format=yuva420p,extractplanes=a`, '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
     child.on('error', () => resolve(0));
     child.on('close', () => {
       const buf = Buffer.concat(chunks);
-      const size = W * 36;
+      const size = W * H;
       for (let k = 0; k * size < buf.length; k++) {
         let on = 0;
-        for (let i = k * size; i < (k + 1) * size && i < buf.length; i++) if (buf[i] > 128) on++;
-        if (on / size > 0.01) return resolve(Math.round(Math.max(0, k / 10 - 0.1) * 100) / 100);
+        for (let i = k * size; i < (k + 1) * size && i < buf.length; i++) if (buf[i] > 64) on++;
+        // thin lines and small cut-outs count: a few pixels showing is something showing
+        if (on >= 20) return resolve(Math.round(Math.max(0, k / 10 - 0.1) * 100) / 100);
       }
       resolve(0);
     });
@@ -70,7 +78,10 @@ function measureLead(file) {
 }
 
 let warming = null;
-/** Measure every see-through clip once, in the background. */
+/**
+ * Measure every see-through clip that has no lead yet, or whose file changed, in the background. Safe to call
+ * often: a run that is going is shared, and the next call after it checks again (clips added or re-cut later).
+ */
 export function warmReactionLeads() {
   warming ||= (async () => {
     const leads = readLeads();
@@ -79,14 +90,16 @@ export function warmReactionLeads() {
       if (!r.alpha) continue;
       const file = path.join(cfg.reactionLibrary, r.alpha.slice(3));
       const mtime = fs.statSync(file).mtimeMs;
-      if (leads[r.alpha]?.mtime === mtime) continue;
-      leads[r.alpha] = { lead: await measureLead(file), mtime };
+      if (leads[r.alpha]?.mtime === mtime && leads[r.alpha]?.v === LEAD_V) continue;
+      leads[r.alpha] = { lead: await measureLead(file), mtime, v: LEAD_V };
       changed = true;
     }
     if (changed) {
       writeJson(leadsFile(), leads);
       cache = null; // the next load picks the leads up
     }
-  })();
+  })().finally(() => {
+    warming = null;
+  });
   return warming;
 }

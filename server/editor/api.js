@@ -79,7 +79,12 @@ export async function register(app) {
   app.get('/api/peaks', async (req, res, { query }) => peaks(resolveSrc(query.p || '')));
 
   app.get('/api/sounds', () => ({ ...loadSounds(), cuts: loadCuts(), learned: loadLearned() }));
-  app.get('/api/reactions', () => loadReactions());
+  // ?wait=1 answers once every see-through clip's lead is measured (the editor asks again that way after it opens)
+  app.get('/api/reactions', async (req, res, { query }) => {
+    const warm = warmReactionLeads(); // also picks up clips added or re-cut since the server started
+    if (query?.wait) await warm;
+    return loadReactions();
+  });
   // the shared layout (safe zones, clip area, text, arrow, watermark) and the channels' own marks
   app.get('/api/layout', () => ({ layout: readJson(path.join(cfg.dataDir, 'layout.json'), {}), channels: readJson(path.join(cfg.dataDir, 'channels.json'), {}) }));
 

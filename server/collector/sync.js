@@ -31,6 +31,16 @@ export async function makeThumb(file, thumb, info) {
 
 // ---------------------------------------------------------------- watermark checks, one at a time
 
+/** A file's size and time, to tell whether it changed while it was being checked ('' when it is gone). */
+function fileStamp(file) {
+  try {
+    const st = fs.statSync(file);
+    return `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
+}
+
 export class MarkQueue extends EventEmitter {
   /** dir: the clip library folder. check: the function that looks at a file (replaceable in tests). */
   constructor({ library, dir, check = (file) => checkVideoForMarks(file) }) {
@@ -41,6 +51,7 @@ export class MarkQueue extends EventEmitter {
     this.queue = []; // ids waiting
     this.running = null;
     this.forced = new Set(); // ids he asked to check again (run even when he has given his own answer)
+    this.again = new Set(); // ids asked for while their own check ran (the file may have changed): checked once more
   }
 
   /** Does this record still want an automatic check? */
@@ -54,7 +65,11 @@ export class MarkQueue extends EventEmitter {
 
   add(id, { front = false, force = false } = {}) {
     if (force) this.forced.add(id);
-    if (this.running === id || this.queue.includes(id)) return;
+    if (this.running === id) {
+      this.again.add(id);
+      return;
+    }
+    if (this.queue.includes(id)) return;
     if (front) this.queue.unshift(id);
     else this.queue.push(id);
     setImmediate(() => this.#pump());
@@ -77,6 +92,7 @@ export class MarkQueue extends EventEmitter {
     if (!rec || rec.missing || (!force && rec.watermark?.by === 'owner')) return setImmediate(() => this.#pump());
     this.running = id;
     const file = path.join(this.dir, rec.file);
+    const stamp = fileStamp(file); // the file as this check starts to read it
     this.library.update(id, (c) => {
       if (c.watermark?.by !== 'owner') c.watermark = { status: 'checking', items: [], by: 'auto' };
     });
@@ -84,8 +100,13 @@ export class MarkQueue extends EventEmitter {
     try {
       const r = await this.check(file);
       const result = { status: r.status, items: r.items, captions: r.captions || [], checked_at: r.checked_at, version: r.version };
+      // replaced (or still being copied in) while it was read: the result is about a file that is not there now.
+      // It is dropped; the folder sync asks again once the new file has settled.
+      const stale = fileStamp(file) !== stamp;
       this.library.update(id, (c) => {
-        if (c.watermark?.by === 'owner') c.watermark.auto = result;
+        if (stale) {
+          if (c.watermark?.by !== 'owner') c.watermark = { status: 'unchecked', items: [], by: 'auto' };
+        } else if (c.watermark?.by === 'owner') c.watermark.auto = result;
         else c.watermark = { ...result, by: 'auto' };
       });
     } catch (err) {
@@ -94,6 +115,7 @@ export class MarkQueue extends EventEmitter {
       });
     } finally {
       this.running = null;
+      if (this.again.delete(id)) this.add(id, { front: true });
       this.emit('change', id);
       setImmediate(() => this.#pump());
     }
@@ -261,8 +283,10 @@ export class FolderSync extends EventEmitter {
       if (thumbed) c.thumb = thumbRel;
       c.file_changed_at = stamp;
       c.updated_at = stamp;
-      if (c.watermark?.by === 'owner') c.watermark.file_changed_at = stamp; // his answer stays; the page says it predates the change
-      else c.watermark = { status: 'unchecked', items: [], by: 'auto' };
+      if (c.watermark?.by === 'owner') {
+        c.watermark.file_changed_at = stamp; // his answer stays; the page says it predates the change
+        c.watermark.auto = null; // what the check saw was the old file: "Let the check decide" checks the new one
+      } else c.watermark = { status: 'unchecked', items: [], by: 'auto' };
     });
     if (this.library.get(id)?.watermark?.by !== 'owner') this.marks?.add(id);
     return true;

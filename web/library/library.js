@@ -642,7 +642,9 @@ function showMade(r, ids) {
         h('h3', { text: 'Next: ask Claude in the chat to build the first cut' }),
         h('p', { class: 'small muted', text: 'Claude picks the reactions, sounds, text and arrows, then you change what you like in the editor. Copy this and paste it into the chat:' }),
         h('div', { class: 'askbox' }, h('code', { text: ask }), h('button', { type: 'button', class: 'btn small primary', text: 'Copy', onclick: () => copyText(ask, 'Copied. Paste it into the chat with Claude.') })),
-        h('div', { class: 'buttons row wrap' }, h('a', { class: 'btn', href: r.url, text: 'Open the editor' }), h('button', { class: 'btn ghost', text: 'Close', onclick: closeModal })),
+        // no editor link yet: opening the bare clips would be taken as the first cut Claude handed over
+        h('p', { class: 'small muted', text: 'Claude sends you the editor link when the first cut is ready.' }),
+        h('div', { class: 'buttons row wrap' }, h('button', { class: 'btn ghost', text: 'Close', onclick: closeModal })),
       ),
     ),
   );

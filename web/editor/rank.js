@@ -77,6 +77,16 @@ function shared(a, b) {
   return n;
 }
 
+/**
+ * The owner's rule in both libraries: an item's `when` tags are one description of the moment it is for, and one
+ * shared tag is not a match. At least two of its tags must be in the moment; an item with a single tag fits when
+ * that tag is. An untagged item never fits.
+ */
+export function fitsMoment(moment, tags) {
+  const k = new Set((tags || []).map(norm)).size;
+  return k > 0 && shared(moment, tags) >= Math.min(2, k);
+}
+
 /** How much the owner's past reaction choices move one up or down for this kind of moment. */
 function learnedReactionBoost(id, slot, learned) {
   const L = learned?.reactions;
@@ -98,7 +108,8 @@ function learnedReactionBoost(id, slot, learned) {
  */
 export function rankReactions({ reactions, slot, current, place, learned }) {
   const cur = reactions.find((r) => r.id === current) || null;
-  const pool = reactions.filter((r) => r.id !== current && placeAllows(r, place));
+  // removed and untagged items never come back, even when given the raw library file
+  const pool = reactions.filter((r) => !r.removed && r.when?.length && r.id !== current && placeAllows(r, place));
   const byId = new Map(pool.map((r) => [r.id, r]));
   const used = new Set();
   const out = [];
@@ -122,28 +133,31 @@ export function rankReactions({ reactions, slot, current, place, learned }) {
 
 /**
  * Auto-pick for a moment: the usable items whose place allows the slot and whose tags, read together, fit the
- * moment's tags, best first (fit, then score, then what the owner has taught). `minFit` keeps it sparing: an item
- * is only offered when enough of its description matches the moment. Returns [] when nothing fits well.
+ * moment (`fitsMoment`: never on one shared tag). Among those his rule decides: a higher score, plus what he has
+ * taught, comes first; then more shared tags, then fit. `minFit` keeps it sparing: an item is only offered when
+ * enough of its description matches the moment. Returns [] when nothing fits.
  */
 export function pickReactions({ reactions, when, place, kind = null, learned, minFit = 0.2, exclude = [] }) {
   const skip = new Set(exclude);
   return reactions
-    .filter((r) => !skip.has(r.id) && placeAllows(r, place) && (!kind || r.kind === kind))
-    .map((r) => ({ r, f: fit(when, r.when), n: shared(when, r.when) }))
-    .filter((x) => x.n > 0 && x.f >= minFit)
-    .sort((a, b) => b.f - a.f || b.r.score + learnedReactionBoost(b.r.id, { when }, learned) - (a.r.score + learnedReactionBoost(a.r.id, { when }, learned)) || a.r.id.localeCompare(b.r.id))
+    .filter((r) => !r.removed && r.when?.length && !skip.has(r.id) && placeAllows(r, place) && (!kind || r.kind === kind))
+    .map((r) => ({ r, f: fit(when, r.when), n: shared(when, r.when), points: r.score + learnedReactionBoost(r.id, { when }, learned) }))
+    .filter((x) => fitsMoment(when, x.r.when) && x.f >= minFit)
+    .sort((a, b) => b.points - a.points || b.n - a.n || b.f - a.f || a.r.id.localeCompare(b.r.id))
     .map((x) => ({ ...x.r, fit: x.f, shared: x.n }));
 }
 
 /**
  * The sound to pair with a silent reaction (a picture, or a clip with its sound off): the best sound effect for
- * the moment by the sound library's own rule. Tries the moment's tags, then the moment and the reaction's own tags
- * together. Returns the sound or null.
+ * the moment by the sound library's own rule: only sounds whose tags, read together, fit (`fitsMoment`), in the
+ * sound list's order of fit and score. Tries the moment's tags, then the moment and the reaction's own tags
+ * together, both held to that rule. Returns the sound, or null when none fits (then nothing is attached).
  */
 export function pickPairSound({ sounds, when, reactionWhen = [], learned, exclude = [] }) {
   const skip = new Set(exclude);
   for (const tags of [when, [...(when || []), ...(reactionWhen || [])]]) {
-    const ranked = rankAlternatives({ sounds: sounds.filter((s) => !skip.has(s.file)), kind: 'sfx', slot: { when: tags, alts: [] }, current: null, learned });
+    const fitting = sounds.filter((s) => !skip.has(s.file) && fitsMoment(tags, s.when));
+    const ranked = rankAlternatives({ sounds: fitting, kind: 'sfx', slot: { when: tags, alts: [] }, current: null, learned });
     const best = ranked.find((x) => x.tier === 'fits');
     if (best) return sounds.find((s) => s.file === best.file) || null;
   }

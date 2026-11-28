@@ -1,7 +1,7 @@
 // The right-hand panel: settings for the selected item and, for sounds, the list of sounds to swap in.
 // With nothing selected it shows the whole sound library, to add a sound at the playhead.
-import { dur, editVideo, end, findItem, fitMusic, retimeCaption } from './model.js';
-import { TEXT_STYLES } from './overlays.js';
+import { clipArea, dur, editVideo, end, findItem, fitMode, fitMusic, retimeCaption } from './model.js';
+import { TEXT_STYLES, assets } from './overlays.js';
 import { rankAlternatives, rankReactions } from './rank.js';
 import { drawWave } from './timeline.js';
 
@@ -168,7 +168,9 @@ export class Inspector {
   volume(item, role) {
     const db = item.gain_db ?? 0;
     const readout = h('span', { class: 'badge' }, `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`);
-    const judge = (before, after) => [{ type: 'gain', role, sound: item.sound || null, src: item.sound ? undefined : item.src, from_db: findItem(before, item.id).item.gain_db ?? 0, to_db: findItem(after, item.id).item.gain_db ?? 0 }];
+    // a reaction is named by its id (its `sound` only says whether its own sound plays)
+    const who = item.type === 'reaction' ? { reaction: item.reaction } : { sound: item.sound || null, src: item.sound ? undefined : item.src };
+    const judge = (before, after) => [{ type: 'gain', role, ...who, from_db: findItem(before, item.id).item.gain_db ?? 0, to_db: findItem(after, item.id).item.gain_db ?? 0 }];
     const now = () => findItem(this.app.state.project, item.id)?.item.gain_db ?? 0; // the level right now
     const set = (v, label = 'Volume') => this.app.edit(label, (p) => (findItem(p, item.id).item.gain_db = Math.max(-40, Math.min(12, Math.round(v * 10) / 10))), judge);
     const slider = h('input', { type: 'range', min: -40, max: 12, step: 0.5, value: db, class: 'slider' });
@@ -196,7 +198,8 @@ export class Inspector {
         slider,
         h('button', { class: 'btn small', onclick: () => set(now() + 2, 'Louder') }, 'Louder'),
         readout,
-        h('button', { class: `btn small${item.muted ? ' on' : ''}`, onclick: () => this.app.edit('Mute', (p) => { const it = findItem(p, item.id).item; it.muted = !it.muted; }) }, item.muted ? 'Muted' : 'Mute'),
+        // on a reaction, Mute is its Sound off switch: a matching sound from the library takes over, and it is recorded
+        h('button', { class: `btn small${item.muted ? ' on' : ''}`, onclick: () => (item.type === 'reaction' ? this.app.setReactionSound(item.id, false) : this.app.edit('Mute', (p) => { const it = findItem(p, item.id).item; it.muted = !it.muted; })) }, item.muted ? 'Muted' : 'Mute'),
       ),
     );
   }
@@ -255,9 +258,9 @@ export class Inspector {
   clip(item) {
     const info = this.app.state.srcInfo[item.src] || {};
     const trimTo = (edge) => this.app.trimToPlayhead(item.id, edge);
-    const { width, height } = this.app.state.project;
-    const shapeDiffers = info.width && Math.abs(info.width / info.height - width / height) > 0.03;
-    const whole = item.fit === 'contain';
+    const area = clipArea(assets.layout, this.app.state.project); // the clip fills this part of the frame
+    const shapeDiffers = info.width && Math.abs(info.width / info.height - area.w / area.h) > 0.03;
+    const whole = fitMode(item, info, area) === 'contain'; // what the picture shows now, set by hand or not
     const setFit = (fit) => this.app.edit('Framing', (p) => (findItem(p, item.id).item.fit = fit));
     const rank = this.app.state.project.ranking ? h('label', { class: 'field' }, h('span', {}, 'Label in the ranking list'), this.rankLabel(item)) : null;
     return [

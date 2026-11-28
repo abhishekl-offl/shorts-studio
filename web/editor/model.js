@@ -130,7 +130,15 @@ export function applyAnchors(project, anchors, headTrim = new Map()) {
       if (a.host === null) it.start = tail + a.offset;
       else if (!byId.has(a.host)) continue;
       else if (a.cut) it.start = Math.max(0, byId.get(a.host).start + a.offset);
-      else it.start = byId.get(a.host).start + Math.max(0, a.offset - (headTrim.get(a.host) || 0));
+      else {
+        const trim = headTrim.get(a.host) || 0;
+        it.start = byId.get(a.host).start + Math.max(0, a.offset - trim);
+        const lost = trim - a.offset; // an arrow's first moments went with the clip's head
+        if (it.type === 'arrow' && lost > 0) {
+          for (const k of it.keys || []) k.t -= lost; // its keys stay on the same moments of the picture, as in trimEdge
+          it.dur = Math.max(MIN_LEN, it.dur - lost);
+        }
+      }
     }
   }
   fitMusic(project);
@@ -158,6 +166,18 @@ export function itemsOn(project, videoItem) {
     for (const it of t.items) if (!it.fit_video && it.anchor !== 'cut' && it.start >= videoItem.start - EPS && it.start < end(videoItem) - EPS) ids.push(it.id);
   }
   return ids;
+}
+
+/**
+ * The full-screen reactions right after a video item: its punchlines. They belong to it, so with "Keep sounds
+ * with clips" on they move with it and are deleted with it. A reaction has none of its own.
+ */
+export function punchlinesOf(videoItems, item) {
+  const out = [];
+  const i = videoItems.indexOf(item);
+  if (i < 0 || item.type !== 'clip') return out; // a hold or a text screen owns no punchline: deleting it keeps one
+  for (let k = i + 1; videoItems[k]?.type === 'reaction'; k++) out.push(videoItems[k]);
+  return out;
 }
 
 // ---- trimming ----
@@ -352,18 +372,72 @@ export function reactionAudio(it) {
   return { id: `${it.id}#a`, type: 'audio', src: it.src, start: it.start, in: it.in, out: it.in + length, gain_db: it.gain_db ?? 0, fade_out: 0.08 };
 }
 
-/** A box for a reaction over the picture: the layout's corner and width, the media's shape. */
-export function defaultBox(layout, mw, mh, corner) {
+// ---- layout (data/layout.json): the shared values, with the project's format on top ----
+
+/** The layout for a project: shared values, then its format's own (ranking, oops_diary). */
+export function layoutFor(layout, project) {
   const L = layout || {};
+  const f = (L.formats || {})[project?.format] || {};
+  return { ...L, ...f, watermark: { ...(L.watermark || {}), ...(f.watermark || {}) } };
+}
+
+/** Where clips show on the frame: the format's clip area (below a title band), or the whole frame. */
+export function clipArea(layout, project) {
+  const a = layoutFor(layout, project).clip_area;
+  const W = project?.width || 1080;
+  const H = project?.height || 1920;
+  return a ? { x: a.x ?? 0, y: a.y ?? 0, w: a.w ?? W, h: a.h ?? H } : { x: 0, y: 0, w: W, h: H };
+}
+
+/** The colour behind the clip area (the title band), or null when clips fill the frame. */
+export const bandColor = (layout, project) => layoutFor(layout, project).band?.color || null;
+
+/**
+ * Fill the area (crop the overflow) or show the whole picture over a blurred copy of itself. The item's own
+ * choice wins; else a picture much wider than the area is shown whole, anything else fills it.
+ */
+export function fitMode(item, info, area) {
+  if (item.fit === 'contain' || item.fit === 'cover') return item.fit;
+  if (!info?.width || !info?.height) return 'cover';
+  // cropping more than about a tenth of the width loses too much of the picture (and maybe a credit at its edge)
+  return info.width / info.height / (area.w / area.h) > 1.12 ? 'contain' : 'cover';
+}
+
+/** A box for a reaction over the picture: the layout's corner and width, the media's shape, clear of
+ *  YouTube's buttons (from y 720 at the right) and inside the clip area. */
+export function defaultBox(layout, mw, mh, corner, project) {
+  const L = layoutFor(layout, project);
   const frame = L.frame || { w: 1080, h: 1920 };
   const ro = L.reaction_over || {};
-  const safe = L.safe || { top: 160, bottom: 400, left: 40, right: 150 };
+  const safe = L.safe || { top: 240, bottom: 400, left: 60, right: 120 };
+  const area = L.clip_area || { x: 0, y: safe.top, w: frame.w, h: frame.h - safe.top };
   const w = Math.round(ro.w || 420);
   const h = Math.round((w * (mh || 9)) / (mw || 16));
-  const m = ro.margin ?? 40;
+  const m = ro.margin ?? 30;
   const c = corner || ro.corner || 'top-right';
-  const x = c.endsWith('left') ? safe.left + m : frame.w - safe.right - m - w;
-  const y = c.startsWith('top') ? (L.clip_area?.y ?? safe.top) + m : frame.h - safe.bottom - m - h;
+  const right = Math.min(frame.w - safe.right, 880) - m; // YouTube's button column starts at x 880
+  const x = c.endsWith('left') ? Math.max(safe.left, 96) + m : right - w;
+  const top = Math.max(area.y ?? 0, safe.top) + m;
+  const bottom = frame.h - safe.bottom - m;
+  // a ranking's list runs across the middle of the clip: the box goes above or below it, smaller if it must
+  const R = project?.ranking;
+  if (R && (R.style || L.rank_style) === 'list') {
+    const rl = { y0: 790, gap: 140, size: 66, y_last_max: 1480, ...(L.rank_list || {}) };
+    const n = rankEntries(project).length;
+    const step = n > 1 ? Math.min(rl.gap, (rl.y_last_max - rl.y0) / (n - 1)) : rl.gap;
+    const bands = { top: [top, rl.y0 - rl.size * 0.65 - m], bottom: [rl.y0 + Math.max(0, n - 1) * step + rl.size * 0.65 + m, bottom] };
+    const want = c.startsWith('top') ? 'top' : 'bottom';
+    for (const side of [want, want === 'top' ? 'bottom' : 'top']) {
+      const [y0, y1] = bands[side];
+      const k = Math.max(0, Math.min(1, (y1 - y0) / h));
+      if (k * w < 160 && side === want) continue; // too small there: try the other side of the list
+      const bw = Math.round(w * k);
+      const bh = Math.round(h * k);
+      const bx = c.endsWith('left') ? x : right - bw;
+      return { x: Math.round(bx), y: Math.round(side === 'top' ? y0 : y1 - bh), w: bw, h: bh };
+    }
+  }
+  const y = c.startsWith('top') ? top : bottom - h;
   return { x: Math.round(x), y: Math.round(y), w, h };
 }
 
@@ -410,6 +484,8 @@ export function switchPlace(p, id, place, { linked = true, box } = {}) {
   } else {
     const i = v.items.indexOf(it);
     const prev = v.items[i - 1] || null;
+    // what was placed on the punchline (words, sounds) keeps its place on it
+    const on = linked ? [...captureAnchors(p)].filter(([, a]) => a.host === id && !a.cut).map(([x, a]) => [findItem(p, x).item, a.offset]) : [];
     editVideo(p, linked, () => {
       v.items.splice(i, 1);
     });
@@ -419,6 +495,7 @@ export function switchPlace(p, id, place, { linked = true, box } = {}) {
     // over the end of the clip it came after
     it.start = prev ? Math.max(prev.start, end(prev) - it.dur) : 0;
     over.items.push(it);
+    for (const [x, off] of on) x.start = Math.max(0, it.start + off);
   }
   if (pair) pair.item.start = Math.max(0, it.start + pairOffset);
   fitMusic(p);

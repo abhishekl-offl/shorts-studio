@@ -1,8 +1,8 @@
 // The player: shows the project at any time and plays it with every sound, without rendering anything.
 // Picture: real <video> elements, framed with CSS. Sound: the Web Audio clock is the master, every audio
 // item is scheduled on it, and the videos follow it.
-import { EPS, dbToGain, dur, end, overlayTrack, reactionAudio, reactionMediaTime, totalDuration, videoItemAt, videoTrack, viewRect } from './model.js';
-import { drawOverlays } from './overlays.js';
+import { EPS, bandColor, clipArea, dbToGain, defaultBox, dur, end, fitMode, overlayTrack, reactionAudio, reactionMediaTime, totalDuration, videoItemAt, videoTrack, viewRect } from './model.js';
+import { assets, cardColor, drawOverlays } from './overlays.js';
 
 export const fileUrl = (src) => `/file?p=${encodeURIComponent(src)}`;
 
@@ -284,8 +284,16 @@ export class Preview {
       this.rebuildAssign(project);
       this.assignRev = rev;
     }
-    this.syncVideo(project, srcInfo);
-    this.syncReactions(project);
+    // the clip area (below a ranking's title band) and the band's colour
+    const area = clipArea(assets.layout, project);
+    const areaKey = `${area.x},${area.y},${area.w},${area.h}|${bandColor(assets.layout, project) || ''}`;
+    if (areaKey !== this.areaKey) {
+      this.areaKey = areaKey;
+      Object.assign(this.videoLayer.style, { left: `${area.x}px`, top: `${area.y}px`, width: `${area.w}px`, height: `${area.h}px`, right: 'auto', bottom: 'auto', overflow: 'hidden' });
+      this.videoLayer.parentElement.style.background = bandColor(assets.layout, project) || '#000';
+    }
+    this.syncVideo(project, srcInfo, area);
+    this.syncReactions(project, area);
     const key = `${rev}:${this.t.toFixed(4)}`;
     if (key !== this.drawn) {
       drawOverlays(this.g, project, this.t, rev);
@@ -294,7 +302,7 @@ export class Preview {
     this.onTick(this.t, this.playing);
   }
 
-  syncVideo(project, srcInfo) {
+  syncVideo(project, srcInfo, area = { x: 0, y: 0, w: project.width, h: project.height }) {
     const track = videoTrack(project);
     const items = track.items;
     const active = videoItemAt(project, this.t);
@@ -320,7 +328,10 @@ export class Preview {
         if (!v.el.paused && this.playing) v.el.pause();
       }
     }
-    if (!activeV) return;
+    // a text screen's colour fills the clip area under the reactions and words (the export does the same)
+    const cardBg = active?.type === 'card' ? cardColor(active) : '';
+    if (this.videoLayer.style.background !== cardBg) this.videoLayer.style.background = cardBg;
+    if (!activeV) return this.syncBackdrop(null);
 
     const el = activeV.el;
     if (active.type === 'clip') {
@@ -345,24 +356,52 @@ export class Preview {
     if (info?.width) {
       el.style.width = `${info.width}px`;
       el.style.height = `${info.height}px`;
-      if (active.fit === 'contain' && !active.view) {
-        // show the whole picture, centred, with black above and below (or at the sides)
-        const s = Math.min(project.width / info.width, project.height / info.height);
-        el.style.transform = `translate(${(project.width - info.width * s) / 2}px, ${(project.height - info.height * s) / 2}px) scale(${s})`;
+      if (fitMode(active, info, area) === 'contain' && !active.view) {
+        // the whole picture, centred in the area, over a blurred copy of itself (the export does the same)
+        const s = Math.min(area.w / info.width, area.h / info.height);
+        el.style.transform = `translate(${(area.w - info.width * s) / 2}px, ${(area.h - info.height * s) / 2}px) scale(${s})`;
+        this.syncBackdrop(active, el, info, area);
       } else {
         const u = Math.min(1, Math.max(0, (this.t - active.start) / Math.max(EPS, dur(active))));
-        const r = viewRect(active, info.width, info.height, u, project.width, project.height);
-        const s = project.width / r[2];
+        const r = viewRect(active, info.width, info.height, u, area.w, area.h);
+        const s = area.w / r[2];
         el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
+        this.syncBackdrop(null);
       }
     }
   }
 
+  /** A blurred copy behind a picture shown whole, so the area has no black bars. */
+  syncBackdrop(item, main, info, area) {
+    if (!item) {
+      if (this.backdrop) this.backdrop.style.visibility = 'hidden';
+      return;
+    }
+    if (!this.backdrop || this.backdrop.dataset.src !== item.src) {
+      this.backdrop?.remove();
+      const b = document.createElement('video');
+      b.muted = true;
+      b.playsInline = true;
+      b.preload = 'auto';
+      b.src = fileUrl(item.src);
+      b.dataset.src = item.src;
+      b.className = 'backdrop';
+      this.videoLayer.prepend(b);
+      this.backdrop = b;
+    }
+    const b = this.backdrop;
+    const s = Math.max(area.w / info.width, area.h / info.height) * 1.08;
+    // the blur is set in the element's own pixels, so it is 36 frame pixels after the scale, as in the export
+    Object.assign(b.style, { visibility: 'visible', width: `${info.width}px`, height: `${info.height}px`, transform: `translate(${(area.w - info.width * s) / 2}px, ${(area.h - info.height * s) / 2}px) scale(${s})`, filter: `blur(${(36 / s).toFixed(2)}px) brightness(0.55)` });
+    if (Math.abs(b.currentTime - main.currentTime) > 0.15 && !b.seeking) b.currentTime = main.currentTime;
+    if (main.paused !== b.paused) (main.paused ? b.pause() : b.play().catch(() => {}));
+  }
+
   // ---- reactions ----
-  /** Elements for one reaction: a video (clip; the see-through copy when it goes over the picture) or an image,
-   *  plus a blurred copy behind it when it fills the screen after a clip. */
+  /** Elements for one reaction: a video (the see-through copy of a green-screen clip, over the picture or after
+   *  it, so no green shows) or an image, plus a blurred copy behind it when it fills the area after a clip. */
   rxFor(it, after) {
-    const src = after ? it.src : it.alpha || it.src;
+    const src = (it.kind !== 'image' && it.alpha) || it.src;
     const key = `${it.id}|${after ? 'after' : 'over'}|${src}`;
     let r = this.rx.get(key);
     if (r) return r;
@@ -385,9 +424,9 @@ export class Preview {
     return r;
   }
 
-  syncReactions(project) {
+  syncReactions(project, area = { x: 0, y: 0, w: project.width, h: project.height }) {
     const t = this.t;
-    const { width: W, height: H } = project;
+    const { w: W, h: H, x: AX, y: AY } = area; // a reaction after a clip fills the clip area
     const active = videoItemAt(project, t);
     const list = [
       ...(overlayTrack(project)?.items || []).filter((x) => x.type === 'reaction').map((it) => ({ it, after: false })),
@@ -402,17 +441,17 @@ export class Preview {
       keep.add(r.key);
       const els = [r.bg, r.fg].filter(Boolean);
       for (const el of els) el.style.visibility = on ? 'visible' : 'hidden';
-      r.fg.style.zIndex = String(10 + order);
+      r.fg.style.zIndex = String(after ? 1 : 10 + order); // as in the export: reactions over the clip above a full-screen one
       // size and place
       const mw = it.mw || 16;
       const mh = it.mh || 9;
       if (after) {
         const k = Math.min(W / mw, H / mh);
-        Object.assign(r.fg.style, { left: `${(W - mw * k) / 2}px`, top: `${(H - mh * k) / 2}px`, width: `${mw * k}px`, height: `${mh * k}px` });
+        Object.assign(r.fg.style, { left: `${AX + (W - mw * k) / 2}px`, top: `${AY + (H - mh * k) / 2}px`, width: `${mw * k}px`, height: `${mh * k}px` });
         const c = Math.max(W / mw, H / mh) * 1.08;
-        Object.assign(r.bg.style, { left: `${(W - mw * c) / 2}px`, top: `${(H - mh * c) / 2}px`, width: `${mw * c}px`, height: `${mh * c}px` });
+        Object.assign(r.bg.style, { left: `${AX + (W - mw * c) / 2}px`, top: `${AY + (H - mh * c) / 2}px`, width: `${mw * c}px`, height: `${mh * c}px`, clipPath: `inset(${Math.max(0, -((H - mh * c) / 2))}px ${Math.max(0, -((W - mw * c) / 2))}px)` });
       } else {
-        const b = it.box || { x: 620, y: 520, w: 420, h: 236 };
+        const b = it.box || defaultBox(assets.layout, mw, mh, undefined, project); // the export uses the same box
         Object.assign(r.fg.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
       }
       if (it.kind === 'image') return;

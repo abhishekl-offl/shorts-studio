@@ -49,6 +49,19 @@ class App {
     this.soundMap = new Map(lib.sounds.map((s) => [s.file, s]));
     this.cuts = lib.cuts;
     this.learned = lib.learned;
+    // see-through reaction clips get their start point measured in the background on a first run: take the
+    // measured list as soon as it is ready
+    if (rx.items.some((r) => r.alpha && r.lead == null)) {
+      api('GET', '/api/reactions?wait=1').then(
+        (all) => {
+          this.reactions = all.items;
+          this.reactionMap = new Map(all.items.map((r) => [r.id, r]));
+        },
+        () => {},
+      );
+    }
+    // a reaction over the clip written without a box gets the box the player and the export show, so it can be dragged
+    for (const it of M.overlayTrack(loaded.project)?.items || []) if (it.type === 'reaction' && !it.box) it.box = M.defaultBox(assets.layout, it.mw, it.mh, undefined, loaded.project);
     this.state.project = loaded.project;
     this.state.srcInfo = loaded.srcInfo;
     for (const t of loaded.project.tracks) for (const it of t.items) if (it.src && loaded.srcInfo[it.src]?.duration) it.srcDur = loaded.srcInfo[it.src].duration;
@@ -363,6 +376,7 @@ class App {
   }
 
   remove(id) {
+    this.endTry(); // a Try shows a temporary copy: what is deleted and judged is the real item
     const f = M.findItem(this.state.project, id);
     if (!f) return;
     const events = [];
@@ -373,8 +387,9 @@ class App {
     this.draft((p) => {
       const { item, track } = M.findItem(p, id);
       if (track.type === 'video') {
-        // the sounds, words and voice that sit on this clip go with it
-        const riders = this.state.linked ? new Set(M.itemsOn(p, item)) : new Set();
+        // the sounds, words and voice that sit on this clip go with it, and so do its full-screen punchlines with what sits on them
+        const punch = this.state.linked ? M.punchlinesOf(track.items, item) : [];
+        const riders = this.state.linked ? new Set([item, ...punch].flatMap((x) => M.itemsOn(p, x))) : new Set();
         for (const t of p.tracks) {
           if (t.type === 'video') continue;
           t.items = t.items.filter((it) => {
@@ -383,7 +398,7 @@ class App {
             return false;
           });
         }
-        M.editVideo(p, this.state.linked, () => (track.items = track.items.filter((x) => x.id !== id)));
+        M.editVideo(p, this.state.linked, () => (track.items = track.items.filter((x) => x.id !== id && !punch.includes(x))));
       } else {
         note(item, track);
         track.items = track.items.filter((x) => x.id !== id);
@@ -415,7 +430,10 @@ class App {
             if (edge === 'l' && item.type === 'clip') headTrim.set(item.id, applied);
           });
         } else {
+          const s0 = item.start;
           M.trimEdge(item, edge, delta);
+          const pr = item.pair ? M.findItem(p, item.pair)?.item : null; // a reaction's paired sound starts with it
+          if (pr) pr.start = Math.max(0, pr.start + item.start - s0);
           if (item.fit_video && edge === 'r') item.fit_video = false; // he set where the music ends
         }
       },
@@ -562,7 +580,7 @@ class App {
 
   /** Where a reaction goes over the picture by default: the layout's corner; a green-screen cut-out a bit bigger. */
   overBox(r, corner) {
-    const b = M.defaultBox(assets.layout, r.width || 1920, r.height || 1080, corner);
+    const b = M.defaultBox(assets.layout, r.width || 1920, r.height || 1080, corner, this.state.project);
     if (!r.alpha) return b;
     const w = Math.round(b.w * 1.25);
     return M.refitBox({ ...b, w, x: b.x - (corner || assets.layout.reaction_over?.corner || 'top-right').endsWith('right') * (w - b.w) }, r.width, r.height);
@@ -610,7 +628,10 @@ class App {
         const t = this.time();
         if (place === 'after') {
           const host = M.videoItemAt(p, t) || M.videoTrack(p).items.at(-1);
-          const it = this.reactionItem(r, { place: 'over', start: host ? M.end(host) - 0.01 : 0 });
+          // full screen it gets the after rule's length and plays from its first frame; switchPlace puts it after the host
+          const full = this.reactionItem(r, { place: 'after' });
+          const it = this.reactionItem(r, { place: 'over', start: host ? M.end(host) - 0.01 : 0, dur: full.dur });
+          it.in = full.in;
           M.overlayTrack(p).items.push(it);
           M.switchPlace(p, it.id, 'after', { linked: this.state.linked });
           if (!it.sound) this.attachPairSound(p, it);
@@ -676,6 +697,7 @@ class App {
   }
 
   setReactionPlace(id, place) {
+    this.endTry(); // the reaction to switch and judge is the real one, not the one being tried
     const it = M.findItem(this.state.project, id)?.item;
     if (!it || it.place === place) return;
     const r = this.reaction(it.reaction);
@@ -688,6 +710,7 @@ class App {
   }
 
   setReactionSound(id, on) {
+    this.endTry(); // the reaction to switch and judge is the real one, not the one being tried
     const it = M.findItem(this.state.project, id)?.item;
     if (!it || !!it.sound === on) return;
     this.edit(
@@ -713,9 +736,9 @@ class App {
     this.edit('Move reaction', (p) => {
       const x = M.findItem(p, id).item;
       const r = this.reaction(x.reaction);
-      const b = r ? this.overBox(r, corner) : M.defaultBox(assets.layout, x.mw, x.mh, corner);
+      const b = r ? this.overBox(r, corner) : M.defaultBox(assets.layout, x.mw, x.mh, corner, p);
       x.box = { ...b, w: x.box?.w || b.w, h: Math.round(((x.box?.w || b.w) * x.mh) / x.mw) };
-      const fresh = M.defaultBox(assets.layout, x.mw, x.mh, corner);
+      const fresh = M.defaultBox(assets.layout, x.mw, x.mh, corner, p);
       // keep the size, move to the corner
       x.box.x = corner.endsWith('left') ? fresh.x : p.width - (p.width - fresh.x - fresh.w) - x.box.w;
       x.box.y = corner.startsWith('top') ? fresh.y : fresh.y + fresh.h - x.box.h;
@@ -727,8 +750,10 @@ class App {
     const id = M.newId('g');
     const t = this.time();
     const v = M.videoItemAt(this.state.project, t);
-    const until = v ? Math.min(M.end(v), t + 2.5) : t + 2;
-    this.edit('Add arrow', (p) => M.graphicsTrack(p).items.push({ id, type: 'arrow', start: t, dur: Math.max(0.5, until - t), size: 1, keys: [{ t: 0, x: 540, y: 820, angle: 135 }] }), () => [{ type: 'arrow_add', at: Math.round(t * 10) / 10 }]);
+    const len = assets.layout.arrow?.default_dur || 1.2; // a pointer shows briefly, then gets out of the way
+    const until = v ? Math.min(M.end(v), t + len) : t + len;
+    const area = M.clipArea(assets.layout, this.state.project);
+    this.edit('Add arrow', (p) => M.graphicsTrack(p).items.push({ id, type: 'arrow', start: t, dur: Math.max(0.5, until - t), size: 1, keys: [{ t: 0, x: 540, y: Math.max(700, area.y + 240), angle: 135 }] }), () => [{ type: 'arrow_add', at: Math.round(t * 10) / 10 }]);
     this.select(id);
     this.toast('Drag the round handle onto the person. Then press Follow this person.');
   }

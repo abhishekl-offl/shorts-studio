@@ -102,7 +102,7 @@ test('replacements: only items whose place allows the slot, most shared tags fir
 
 test('auto-pick is sparing: nothing is offered when the moment does not fit', () => {
   assert.deepEqual(pickReactions({ reactions: RX, when: ['Crazy good'], place: 'over' }), []);
-  assert.deepEqual(pickReactions({ reactions: RX, when: ['Fail aftermath', 'Laugh'], place: 'after' }).map((x) => x.id), ['a', 'c', 'b'], 'the item whose tags match the moment as a whole comes first');
+  assert.deepEqual(pickReactions({ reactions: RX, when: ['Fail aftermath', 'Laugh'], place: 'after' }).map((x) => x.id), ['c', 'a'], 'b shares one tag only; of the two that fit, the higher score comes first');
 });
 
 test('a silent reaction gets the best fitting sound effect, never music', () => {
@@ -111,7 +111,8 @@ test('a silent reaction gets the best fitting sound effect, never music', () => 
     { file: 'bed.mp3', kind: 'music', score: 99, when: ['Shock'] },
     { file: 'laugh.mp3', kind: 'sfx', score: 74, when: ['Laugh'] },
   ];
-  assert.equal(pickPairSound({ sounds, when: ['Shock'] }).file, 'boom.mp3');
+  assert.equal(pickPairSound({ sounds, when: ['Shock', 'Disappointment'] }).file, 'boom.mp3');
+  assert.equal(pickPairSound({ sounds, when: ['Shock'] }), null, 'one shared tag is not a match');
   assert.equal(pickPairSound({ sounds, when: ['Crazy good'], reactionWhen: ['Laugh'] }).file, 'laugh.mp3', 'falls back to the reaction tags');
 });
 

@@ -7,7 +7,7 @@
 //   remove      he deleted a sound                          {role, sound, slot, placed_by, with_clip?}
 //               (with_clip: it went with a clip he deleted, so it says nothing about the sound)
 //   add         he added a sound himself                    {role, sound, at, slot}
-//   gain        he changed a level                          {role, sound|src, from_db, to_db}
+//   gain        he changed a level                          {role, sound|src|reaction, from_db, to_db}
 //   cut         he trimmed a sound                          {role, sound, in, out, remembered}
 //   move        he slid a sound in time                     {role, sound, delta}
 //   text        he rewrote words on screen                  {before, after, style}
@@ -22,7 +22,7 @@
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
 import { appendJsonl, readJsonl, writeJson, readJson } from '../lib/store.js';
-import { anchorOf, videoTrack } from '../../web/editor/model.js';
+import { anchorOf, punchlinesOf, reactionAudio, videoTrack } from '../../web/editor/model.js';
 
 const logFile = () => path.join(cfg.dataDir, 'taste', 'judgments.jsonl');
 const learnedFile = () => path.join(cfg.dataDir, 'taste', 'learned.json');
@@ -66,6 +66,7 @@ export function summarise(all) {
   const swaps = new Map(); // "from>to" -> n
   const finalLevels = {}; // role -> [dB] from exports
   const soundLevels = {}; // file -> [dB] from exports
+  const reactionLevels = []; // [dB] of the reactions that played their own sound, from exports
   const S = (f) => (sounds[f] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
   const rx = { items: {}, when: {}, place: { over: 0, after: 0 }, sound: { on: 0, off: 0 } };
   const RI = (id) => (rx.items[id] ||= { picked: 0, replaced: 0, removed: 0, added: 0, kept: 0 });
@@ -141,10 +142,12 @@ export function summarise(all) {
       for (const k of e.summary.reactions?.kept || []) RI(k).kept++;
       for (const [role, list] of Object.entries(e.summary.levels || {})) (finalLevels[role] ||= []).push(...list);
       for (const [file, db] of Object.entries(e.summary.sound_levels || {})) (soundLevels[file] ||= []).push(db);
+      reactionLevels.push(...(e.summary.reactions?.levels || []));
     }
   }
 
   for (const [file, list] of Object.entries(soundLevels)) S(file).level_db = median(list);
+  if (reactionLevels.length) rx.levels = { median_db: median(reactionLevels), n: reactionLevels.length }; // where a new reaction starts
   const learned = {
     updated: new Date().toISOString(),
     events: events.length,
@@ -194,13 +197,27 @@ export function diffAgainstBaseline(baseline, project) {
     const delta = was && now && was.host === now.host ? now.at - was.at : it.start - b.start;
     if (it.sound && !it.fit_video && Math.abs(delta) > 0.03) summary.moved.push({ sound: it.sound, delta: Math.round(delta * 1000) / 1000 });
   }
-  for (const [id, b] of before) if (!afterIds.has(id) && b.sound) summary.removed.push(b.sound);
   // reactions: over the picture (reactions track) or after a clip (video track)
   const reactions = (p) => p.tracks.flatMap((t) => t.items.filter((it) => it.type === 'reaction'));
   const rb = new Map(reactions(baseline).map((it) => [it.id, it]));
   const ra = reactions(project);
   const raIds = new Set(ra.map((it) => it.id));
-  summary.reactions = { kept: [], swapped: [], removed: [], added: [], moved_place: [] };
+  // Gone with a clip or a reaction he deleted (it sat on it, or was its punchline or its paired sound), or a paired
+  // sound dropped because its reaction now plays its own sound: that is not his judgment of the item itself.
+  const bv = videoTrack(baseline)?.items || [];
+  const vNow = new Set((videoTrack(project)?.items || []).map((x) => x.id));
+  const rNow = new Map(ra.map((it) => [it.id, it]));
+  const punchGone = new Set(bv.filter((x) => !vNow.has(x.id)).flatMap((x) => punchlinesOf(bv, x).map((r) => r.id)));
+  const goneWith = (b) => {
+    if (b.pair_of) return !rNow.has(b.pair_of) || !!rNow.get(b.pair_of).sound;
+    if (b.type === 'reaction' && b.place === 'after') return punchGone.has(b.id);
+    if (b.fit_video || b.anchor === 'cut') return false;
+    const host = anchorOf(bv, b)?.host;
+    return !!host && !vNow.has(host);
+  };
+  summary.gone_with_clip = [];
+  for (const [id, b] of before) if (!afterIds.has(id) && b.sound) (goneWith(b) ? summary.gone_with_clip : summary.removed).push(b.sound);
+  summary.reactions = { kept: [], swapped: [], removed: [], gone_with_clip: [], added: [], moved_place: [] };
   for (const it of ra) {
     const b = rb.get(it.id);
     if (!b) summary.reactions.added.push(it.reaction);
@@ -208,7 +225,9 @@ export function diffAgainstBaseline(baseline, project) {
     else summary.reactions.swapped.push({ from: b.reaction, to: it.reaction });
     if (b && b.place !== it.place) summary.reactions.moved_place.push({ reaction: it.reaction, from: b.place, to: it.place });
   }
-  for (const [id, b] of rb) if (!raIds.has(id)) summary.reactions.removed.push(b.reaction);
+  for (const [id, b] of rb) if (!raIds.has(id)) (goneWith(b) ? summary.reactions.gone_with_clip : summary.reactions.removed).push(b.reaction);
+  // the levels of the reactions whose own sound is in the video, learned like the sounds' levels
+  summary.reactions.levels = project.tracks.flatMap((t) => (t.type === 'overlay' && t.muted ? [] : t.items.filter((it) => it.type === 'reaction' && reactionAudio(it)).map((it) => it.gain_db ?? 0)));
   const vid = (p) => p.tracks.find((t) => t.type === 'video')?.items || [];
   const len = (p) => vid(p).reduce((n, it) => n + (it.type === 'clip' ? it.out - it.in : it.dur), 0);
   summary.length = { first_cut: Math.round(len(baseline) * 100) / 100, final: Math.round(len(project) * 100) / 100 };

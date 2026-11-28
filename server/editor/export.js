@@ -1,9 +1,11 @@
 // Render a project to an MP4 with ffmpeg.
 //
-// Picture: each video-track item becomes one ffmpeg input (a clip, a held frame, or a blank card), framed
-// and joined end to end. Words on screen are drawn by the same code the editor preview uses: a hidden
-// Chrome opens web/editor/render.html, which draws every frame of the text layer and posts it here, and
-// ffmpeg lays it over the picture. So what the owner sees in the editor is what is exported.
+// Picture: each video-track item becomes one ffmpeg input (a clip, a held frame, a text screen's colour, or a
+// full-screen reaction), framed to the clip area (data/layout.json: below a ranking's title band, else the
+// whole frame) and joined end to end, frame exact; then the band's colour fills the rest of the frame.
+// Reactions over the picture come next, then the words, arrows and channel mark, which are drawn by the same
+// code the editor preview uses: a hidden Chrome opens web/editor/render.html, which draws every frame of that
+// layer and posts it here, and ffmpeg lays it on top. So what the owner sees in the editor is what is exported.
 // Sound: every audio item and every clip's own sound is trimmed, levelled, placed and mixed.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,7 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg, resolveSrc } from '../lib/config.js';
 import { ffmpeg, probe } from '../lib/ff.js';
-import { dur, normalizeProject, overlayTrack, reactionAudio, totalDuration, videoTrack, viewRect, viewMoves, captionWords } from '../../web/editor/model.js';
+import { readJson } from '../lib/store.js';
+import { bandColor, captionWords, clipArea, defaultBox, dur, fitMode, normalizeProject, overlayTrack, reactionAudio, totalDuration, videoTrack, viewMoves, viewRect } from '../../web/editor/model.js';
+import { cardColor } from '../../web/editor/overlays.js';
 
 const jobs = new Map();
 export const getJob = (id) => jobs.get(id);
@@ -26,9 +30,26 @@ export function hasOverlay(project) {
   return !!project.captions && captionWords(project).length > 0;
 }
 
+const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+const ffColor = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? `0x${c.slice(1)}` : 'black');
+
+/**
+ * The whole picture, centred in a W x H area, over a blurred, darker copy of itself, as the editor draws it
+ * (the copy covers the area at 1.08 times, 36 px blur, brightness 0.55). A see-through source is laid on black
+ * first, so no green and no stray colour shows. `src` is the input label plus any filters to run first; the
+ * caller appends the rest of the chain.
+ */
+function blurFill(src, k, W, H, seeThrough) {
+  return [
+    `${src}split=2[fa${k}][fb${k}]`,
+    `[fa${k}]scale=${even(W * 1.08)}:${even(H * 1.08)}:force_original_aspect_ratio=increase,crop=${W}:${H}${seeThrough ? ',premultiply=inplace=1' : ''},gblur=sigma=36,format=rgb24,lutrgb=r=val*0.55:g=val*0.55:b=val*0.55[fbg${k}]`,
+    `[fb${k}]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos${seeThrough ? ',format=rgba' : ''}[ffg${k}]`,
+    `[fbg${k}][ffg${k}]overlay=(W-w)/2:(H-h)/2`,
+  ].join(';');
+}
+
 /** The ffmpeg filter that frames a source for one item: a fixed crop, or a slow move from one crop to another. */
 function viewFilter(item, info, seconds, W, H) {
-  if (item.fit === 'contain' && !item.view) return `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`;
   if (!viewMoves(item)) {
     const [x, y, w, h] = viewRect(item, info.width, info.height, 0, W, H);
     return `crop=${n3(w)}:${n3(h)}:${n3(x)}:${n3(y)},scale=${W}:${H}:flags=lanczos`;
@@ -42,12 +63,19 @@ function viewFilter(item, info, seconds, W, H) {
   return `scale=w='ceil(iw*${S}/2)*2':h='ceil(ih*${S}/2)*2':eval=frame:flags=bicubic,crop=${W}:${H}:x='${L(0)}*${S}':y='${L(1)}*${S}'`;
 }
 
-async function buildGraph(project, workDir) {
+async function buildGraph(project, workDir, layout = readJson(path.join(cfg.dataDir, 'layout.json'), {})) {
   normalizeProject(project);
   const W = project.width;
   const H = project.height;
   const fps = project.fps;
   const total = totalDuration(project);
+  // the clip area: every video-track item is framed to it, then the band's colour fills the rest of the frame
+  const area = clipArea(layout, project);
+  const AW = even(area.w);
+  const AH = even(area.h);
+  const AX = even(area.x || 0);
+  const AY = even(area.y || 0);
+  const padded = AW !== W || AH !== H || AX !== 0 || AY !== 0;
   const inputs = []; // each: array of ffmpeg args ending in -i <file>
   const filters = [];
   const audio = []; // labels to mix
@@ -80,23 +108,19 @@ async function buildGraph(project, workDir) {
     if (frames <= 0) continue;
     const tail = `setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${n3(Math.max(1, seconds))},trim=end_frame=${frames},setpts=PTS-STARTPTS[v${k}]`;
     if (it.type === 'reaction') {
-      // full screen after the clip: the picture fitted whole, over a blurred, darker copy of itself
-      const file = resolveSrc(it.src);
-      const fill = (inLabel) =>
-        [
-          `${inLabel}split=2[ra${k}][rb${k}]`,
-          `[ra${k}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=40:2,eq=brightness=-0.18[rbg${k}]`,
-          `[rb${k}]scale=${W}:${H}:force_original_aspect_ratio=decrease[rfg${k}]`,
-          `[rbg${k}][rfg${k}]overlay=(W-w)/2:(H-h)/2,${tail}`,
-        ].join(';');
+      // full screen after the clip: the picture fitted whole in the clip area, over a blurred, darker copy of
+      // itself. A green-screen clip uses its see-through copy, laid on black, so no green shows.
+      const seeThrough = it.kind !== 'image' && !!it.alpha;
+      const file = resolveSrc(seeThrough ? it.alpha : it.src);
       if (it.kind === 'image') {
         const i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', file]);
-        filters.push(fill(`[${i}:v]format=rgb24,`));
+        filters.push(`${blurFill(`[${i}:v]format=rgba,`, k, AW, AH, true)},${tail}`);
       } else {
         const info = await probe(file);
         const play = Math.max(0.05, Math.min(seconds, (it.media_dur || info.duration) - it.in));
-        const i = add(['-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
-        filters.push(fill(`[${i}:v]fps=${fps},`));
+        // the see-through copy is VP9 with alpha: only the libvpx decoder keeps the alpha
+        const i = add([...(seeThrough ? ['-c:v', 'libvpx-vp9'] : []), '-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
+        filters.push(`${blurFill(`[${i}:v]fps=${fps},${seeThrough ? 'format=yuva420p,' : ''}`, k, AW, AH, seeThrough)},${tail}`);
         const ra = reactionAudio(it);
         if (ra && info.hasAudio && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, ra.out - ra.in, it.start, it.gain_db ?? 0, 0, 0.08);
       }
@@ -104,7 +128,8 @@ async function buildGraph(project, workDir) {
       const file = resolveSrc(it.src);
       const info = await probe(file);
       const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.5), '-i', file]);
-      filters.push(`[${i}:v]fps=${fps},${viewFilter(it, info, seconds, W, H)},${tail}`);
+      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]fps=${fps},`, k, AW, AH, false)},${tail}`);
+      else filters.push(`[${i}:v]fps=${fps},${viewFilter(it, info, seconds, AW, AH)},${tail}`);
       if (info.hasAudio && !vTrack.muted && !it.muted && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, seconds, it.start, it.gain_db ?? 0, 0, 0);
     } else if (it.type === 'freeze') {
       const file = resolveSrc(it.src);
@@ -112,41 +137,50 @@ async function buildGraph(project, workDir) {
       const still = path.join(workDir, `hold_${k}.png`);
       await ffmpeg(['-ss', n3(it.at), '-i', file, '-frames:v', '1', still]);
       const i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', still]);
-      filters.push(`[${i}:v]${viewFilter(it, info, seconds, W, H)},${tail}`);
+      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]`, k, AW, AH, false)},${tail}`);
+      else filters.push(`[${i}:v]${viewFilter(it, info, seconds, AW, AH)},${tail}`);
     } else {
-      const i = add(['-f', 'lavfi', '-t', n3(seconds + 0.5), '-i', `color=c=black:s=${W}x${H}:r=${fps}`]);
+      // a text screen: its colour here, its words in the text layer (so reactions can sit on it, as in the editor)
+      const i = add(['-f', 'lavfi', '-t', n3(seconds + 0.5), '-i', `color=c=${ffColor(cardColor(it))}:s=${AW}x${AH}:r=${fps}`]);
       filters.push(`[${i}:v]${tail}`);
     }
     vLabels.push(`[v${k}]`);
   }
   if (!vLabels.length) throw new Error('The project has no video');
-  filters.push(`${vLabels.join('')}concat=n=${vLabels.length}:v=1:a=0[vcat]`);
+  // frame exact from here on: time base 1/fps, frame n at n/fps (concat's own microsecond rounding moved frames)
+  const band = padded ? `,pad=${W}:${H}:${AX}:${AY}:color=${ffColor(bandColor(layout, project) || '#000000')}` : '';
+  filters.push(`${vLabels.join('')}concat=n=${vLabels.length}:v=1:a=0,settb=1/${fps},setpts=N${band}[vcat]`);
 
   let vout = 'vcat';
-  // reactions over the picture: the see-through copy for green screen, a white frame round the others
+  // reactions over the picture: the see-through copy for green screen, a white frame round the others.
+  // A reaction with no box gets the same default box the editor shows.
   const overTrack = overlayTrack(project);
-  const overs = (overTrack?.items || []).filter((it) => it.type === 'reaction' && it.box && it.start < total - 0.01);
+  const overs = (overTrack?.items || []).filter((it) => it.type === 'reaction' && it.start < total - 0.01);
   for (const [j, it] of overs.entries()) {
     const seconds = Math.min(dur(it), total - it.start);
-    const even = (v) => Math.max(2, Math.round(v / 2) * 2);
-    const w = even(it.box.w);
-    const h = even(it.box.h);
+    const f0 = Math.ceil(it.start * fps - 1e-6); // shown on the frames where t >= start (the editor's rule)
+    const f1 = Math.min(frame(total), Math.ceil((it.start + seconds) * fps - 1e-6)); // and t < end
+    if (f1 <= f0) continue;
+    const box = it.box || defaultBox(layout, it.mw || 16, it.mh || 9, undefined, project);
+    const w = even(box.w);
+    const h = even(box.h);
+    const seeThrough = it.kind !== 'image' && !!it.alpha;
     let i;
     let info = null;
     if (it.kind === 'image') i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', resolveSrc(it.src)]);
     else {
-      const file = resolveSrc(it.alpha || it.src);
+      const file = resolveSrc(seeThrough ? it.alpha : it.src);
       info = await probe(file);
       const play = Math.max(0.05, Math.min(seconds, (it.media_dur || info.duration) - it.in));
       // the see-through copy is VP9 with alpha: only the libvpx decoder keeps the alpha
-      i = add([...(it.alpha ? ['-c:v', 'libvpx-vp9'] : []), '-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
+      i = add([...(seeThrough ? ['-c:v', 'libvpx-vp9'] : []), '-ss', n3(it.in), '-t', n3(play + 0.3), '-i', file]);
     }
-    const frameAround = it.alpha ? '' : `,pad=${w + 12}:${h + 12}:6:6:color=white`;
-    const x = Math.round(it.box.x - (it.alpha ? 0 : 6));
-    const y = Math.round(it.box.y - (it.alpha ? 0 : 6));
+    const frameAround = seeThrough ? '' : `,pad=${w + 12}:${h + 12}:6:6:color=white`;
+    const x = Math.round(box.x - (seeThrough ? 0 : 6));
+    const y = Math.round(box.y - (seeThrough ? 0 : 6));
     filters.push(
-      `[${i}:v]${it.kind === 'image' ? '' : `fps=${fps},`}format=rgba,scale=${w}:${h}${frameAround},tpad=stop_mode=clone:stop_duration=${n3(seconds + 1)},trim=duration=${n3(seconds)},setpts=PTS-STARTPTS+${n3(it.start)}/TB[ro${j}]`,
-      `[${vout}][ro${j}]overlay=${x}:${y}:eof_action=pass:format=auto:enable='between(t,${n3(it.start)},${n3(it.start + seconds)})'[vr${j}]`,
+      `[${i}:v]${it.kind === 'image' ? '' : `fps=${fps},`}format=rgba,scale=${w}:${h}${frameAround},tpad=stop_mode=clone:stop_duration=${n3(seconds + 1)},trim=end_frame=${f1 - f0},setpts=N+${f0}[ro${j}]`,
+      `[${vout}][ro${j}]overlay=${x}:${y}:eof_action=pass:format=auto:enable='between(n,${f0},${f1 - 1})'[vr${j}]`,
     );
     vout = `vr${j}`;
     const ra = reactionAudio(it);
@@ -175,9 +209,9 @@ async function buildGraph(project, workDir) {
     filters.push(`[${i}:a]anull[amix]`);
   } else if (audio.length === 1) filters.push(`[${audio[0]}]anull[amix]`);
   else filters.push(`${audio.map((l) => `[${l}]`).join('')}amix=inputs=${audio.length}:normalize=0:dropout_transition=0[amix]`);
-  // A safety limiter only: it touches peaks above -1.5 dB (phones crackle near full scale) and leaves the levels
-  // the owner set alone.
-  filters.push(`[amix]alimiter=limit=0.84:attack=5:release=50:level=0,apad=whole_dur=${n3(total)},atrim=duration=${n3(total)}[aout]`);
+  // A safety limiter only: it touches peaks above -2 dB, which keeps the true peak (between samples, after AAC)
+  // under -1 dB so phones do not crackle, and leaves the levels the owner set alone. (-1.5 dB measured -0.8.)
+  filters.push(`[amix]alimiter=limit=0.79:attack=5:release=50:level=0,apad=whole_dur=${n3(total)},atrim=duration=${n3(total)}[aout]`);
 
   return { inputs, filters, vout, overlayInput, total, frames: frame(total) };
 }
