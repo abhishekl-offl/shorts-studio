@@ -40,10 +40,10 @@ export async function peaks(file) {
  * Seconds of near silence before a sound really starts (its lead-in). Many meme sounds have one, and a
  * sound placed on a hit must start playing from here or it lands late.
  */
-export function leadOf(data) {
+export function leadOf(data, frac = 0.25) {
   const max = Math.max(0, ...data.peaks);
   if (max <= 0) return 0;
-  const threshold = Math.max(0.06, 0.25 * max);
+  const threshold = Math.max(frac < 0.25 ? 0.03 : 0.06, frac * max);
   const i = data.peaks.findIndex((p) => p >= threshold);
   return Math.max(0, Math.round((i / data.per_second - 0.02) * 100) / 100);
 }

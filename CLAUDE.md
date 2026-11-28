@@ -36,6 +36,9 @@ Media inside a project is named by reference, never by full path: `yt:<path in t
 - **Rank labels:** shown at the clip's start (`label_at` about 0.1), written as a teaser that gives nothing away ("bro thought...", "+999 aura"). Our own line still comes after the payoff.
 - **Mark:** logo plus channel name, never over a face: in a ranking it sits in the band; in a diary reel move it (`watermark_pos`) to a corner with no face, and check the frames.
 - **No voice** on Unreal Shorts TV (his accent, no mic, 12 Shorts a day): our written line per entry is the commentary.
+- **Rankings count down from one number more than there are clips and never reach it** (4 clips: 5, 4, 3, 2): viewers wait for number 1. `ranking.tease: false` turns it off.
+- **Every ranking opens with a blurred clip of the Short** (`plan.intro`) under one voice line in the Diary channel's voice (Ash, ElevenLabs `VU16byTywsWv5JpI8rbc`, eleven_v4, about 64 credits a take, sped up 1.12x) and the riser; the first clip starts as the riser ends. Aim for about 32 s or longer.
+- **Our mark** sits near the bottom of the clip, translucent (60%), just above YouTube's title area.
 - **Title** 68 px (Aura's measured size). The 9 shortlisted channels are approved for a later study; his own channel count stays small for now.
 
 ## Building a first cut (what "make me a reel" means)

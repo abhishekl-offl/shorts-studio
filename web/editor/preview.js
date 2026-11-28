@@ -360,12 +360,14 @@ export class Preview {
         // the whole picture, centred in the area, over a blurred copy of itself (the export does the same)
         const s = Math.min(area.w / info.width, area.h / info.height);
         el.style.transform = `translate(${(area.w - info.width * s) / 2}px, ${(area.h - info.height * s) / 2}px) scale(${s})`;
+        el.style.filter = active.blur ? `blur(${(active.blur / s).toFixed(2)}px)` : ''; // a blurred intro (frame pixels)
         this.syncBackdrop(active, el, info, area);
       } else {
         const u = Math.min(1, Math.max(0, (this.t - active.start) / Math.max(EPS, dur(active))));
         const r = viewRect(active, info.width, info.height, u, area.w, area.h);
         const s = area.w / r[2];
         el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
+        el.style.filter = active.blur ? `blur(${(active.blur / s).toFixed(2)}px)` : ''; // a blurred intro (frame pixels)
         this.syncBackdrop(null);
       }
     }

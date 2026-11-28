@@ -11,7 +11,9 @@
 //     freeze?: { at, dur, push?: { center: [x, y], zoom } },
 //     sounds?: [{ file? | when: [...], at, gain_db?, moment, by?: "owner" }],
 //     cutaway?: { when: [...], dur, moment } }],
-//   arrow?: { entry, from, to, x, y, angle } }
+//   arrow?: { entry, from, to, x, y, angle },
+//   intro?: { entry, at, blur?, voice? } }  (a clip of this Short, fully blurred, under his voice line and the riser;
+//                                           the first clip starts as the riser ends)
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg, resolveSrc } from '../server/lib/config.js';
@@ -53,9 +55,22 @@ const sfx = p.tracks.find((t) => t.id === 'sfx').items;
 const music = p.tracks.find((t) => t.id === 'music').items;
 const area = M.clipArea(layout, p);
 
-// ---- the picture: each entry cut to its moment, with a hold on the key frame ----
+// ---- the intro: a clip of this Short, fully blurred, under the voice line and the riser (the hits open this way) ----
 const entries = [];
 let at = 0;
+let intro = null;
+if (plan.intro) {
+  const voice = plan.intro.voice ? await probe(resolveSrc(plan.intro.voice)) : null;
+  const riser = chooseSound('sfx', ['Build-up', 'Transition'], 'The riser under the intro, ending as the first clip starts');
+  const riserLen = riser.best.seconds;
+  const dur = r3(Math.max(riserLen, (voice?.duration || 0) + 0.25, plan.intro.dur || 0));
+  const base = created[plan.intro.entry];
+  video.push({ id: 'intro', type: 'clip', src: base.src, in: plan.intro.at, out: r3(plan.intro.at + dur), start: 0, gain_db: 0, muted: true, entry: false, blur: plan.intro.blur ?? 40, label: 'Intro (blurred)', ...(base.fit ? { fit: base.fit } : {}) });
+  at = dur;
+  intro = { dur, voice, riser, riserLen };
+}
+
+// ---- the picture: each entry cut to its moment, with a hold on the key frame ----
 for (const [i, e] of plan.entries.entries()) {
   const base = created[i];
   const info = await probe(resolveSrc(base.src));
@@ -157,7 +172,13 @@ function soundItem(s, { start, gain_db, slot, ...more }) {
 {
   // music: the one he named, else his default track (QKThr), from where it really plays, clean end for the loop
   const pick = plan.music?.file ? namedSound(plan.music.file, 'Music under the whole Short', 'owner') : chooseSound('music', plan.music?.when || ['Default background music', 'Default track', 'Slow background music'], 'His default track under the whole Short');
-  music.push(soundItem(pick.best, { start: 0, gain_db: plan.music?.gain_db ?? -15, slot: pick.slot, fit_video: true, fade_out: 0.06 }));
+  // it comes in with the first clip when there is an intro (the voice and the riser carry the intro)
+  music.push(soundItem(pick.best, { start: intro ? intro.dur : 0, gain_db: plan.music?.gain_db ?? -15, slot: pick.slot, fit_video: true, fade_out: 0.06 }));
+}
+if (intro) {
+  if (plan.intro.voice) p.tracks.find((t) => t.id === 'voice').items.push({ id: 'v_intro', type: 'audio', src: plan.intro.voice, start: 0.12, in: 0, out: r3(intro.voice.duration), gain_db: 0, slot: { when: [], moment: 'The intro line in the narration voice', alts: [], picked_by: 'owner' } });
+  // the whole riser, ending as the first clip starts
+  sfx.push({ ...soundItem(intro.riser.best, { start: r3(Math.max(0, intro.dur - intro.riserLen)), gain_db: -8, slot: intro.riser.slot, fade_out: 0.03 }), in: 0, out: intro.riser.best.seconds });
 }
 if (plan.transition !== false) {
   // into each next entry: the metallic riser's last 1.6 s, ending on the cut (his transition between entries)
@@ -169,7 +190,7 @@ if (plan.transition !== false) {
 for (const x of entries) {
   for (const s of x.e.sounds || []) {
     const pick = s.file ? namedSound(s.file, s.moment, s.by || 'owner') : chooseSound('sfx', s.when, s.moment, s.by || 'claude');
-    sfx.push(soundItem(pick.best, { start: x.reel(s.at), gain_db: s.gain_db ?? -6, slot: pick.slot, fade_out: 0.15 }));
+    sfx.push(soundItem(pick.best, { start: x.reel(s.at), gain_db: s.gain_db ?? -6, slot: pick.slot, fade_out: s.fade_out ?? 0.15 }));
   }
 }
 
@@ -199,5 +220,6 @@ if (plan.arrow) {
 p.plan = path.relative(path.join(cfg.projectsDir, ID), path.resolve(planFile));
 saveProject(ID, p);
 writeJson(path.join(dir, 'baseline.json'), p); // the first cut as handed over
-for (const x of entries) console.log(`#${entries.length - entries.indexOf(x)} ${x.e.label}: ${x.e.clip} ${x.e.in}-${x.e.out}s, in the Short ${x.start.toFixed(2)}-${x.end.toFixed(2)}s${x.item.fit ? ` (${x.item.fit})` : ''}`);
+const numbers = new Map(M.rankEntries(p).map((r) => [r.id, r.n]));
+for (const x of entries) console.log(`#${numbers.get(x.item.id)} ${x.e.label}: ${x.e.clip} ${x.e.in}-${x.e.out}s, in the Short ${x.start.toFixed(2)}-${x.end.toFixed(2)}s${x.item.fit ? ` (${x.item.fit})` : ''}`);
 console.log(`total ${M.totalDuration(p).toFixed(2)} s  ->  http://127.0.0.1:${cfg.port}/editor/?p=${ID}`);

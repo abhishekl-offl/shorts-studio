@@ -119,14 +119,17 @@ test('a silent reaction gets the best fitting sound effect, never music', () => 
 test('ranking numbers come from the clip order and stay right after edits', () => {
   const p = project();
   p.ranking = { title: 'Best fails', style: 'big', count: 'down' };
-  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v1:2', 'v2:1']);
+  // counting down, one number more than there are clips, never reached (owner, 29 Nov 2026): 3, 2 for two clips
+  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v1:3', 'v2:2']);
   M.switchPlace(p, 'r1', 'after'); // a full-screen reaction after v1 belongs to v1's entry
   const [a, b] = M.rankEntries(p);
   near(a.end, b.start);
   near(b.start, 5.5);
-  assert.equal(M.rankEntryAt(p, 4.5).n, 2, 'during the reaction after v1, still #2');
+  assert.equal(M.rankEntryAt(p, 4.5).n, 3, 'during the reaction after v1, still #3');
   M.editVideo(p, true, () => M.videoTrack(p).items.reverse());
-  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v2:2', 'v1:1'], 'reordered: renumbered');
+  assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v2:3', 'v1:2'], 'reordered: renumbered');
+  p.ranking.tease = false;
+  assert.deepEqual(M.rankEntries(p).map((e) => e.n), [2, 1], 'tease off: down to 1');
   p.ranking.count = 'up';
   assert.equal(M.rankEntries(p)[0].n, 1);
 });

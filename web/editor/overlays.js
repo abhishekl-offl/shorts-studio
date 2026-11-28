@@ -213,7 +213,8 @@ function drawRanking(g, project, t) {
   const L = { ...RANK_LIST, ...(lay.rank_list || {}) };
   const st = styleOf({ style: 'rank' }, 'rank', project);
   const byN = new Map(entries.map((e) => [e.n, e]));
-  const ns = [...byN.keys()].sort((a, b) => a - b);
+  // every number from 1 down the list, also one no clip reaches (it stays empty: viewers wait for it)
+  const ns = Array.from({ length: Math.max(0, ...byN.keys()) }, (_, i) => i + 1);
   if (!ns.length) return;
   const step = ns.length > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (ns.length - 1)) : L.gap;
   const band = lay.text_band || {};
@@ -226,7 +227,7 @@ function drawRanking(g, project, t) {
   const numW = Math.max(...ns.map((n) => g.measureText(`${n}.`).width));
   const revealAt = labelTimes(project);
   ns.forEach((n, i) => {
-    const e = byN.get(n);
+    const e = byN.get(n) || { label: '' };
     const y = L.y0 + i * step;
     g.globalAlpha = 1;
     g.font = `${st.weight} ${L.size}px "${st.family}"`;
@@ -349,7 +350,7 @@ export function ownTextBoxes(project, t, layout = assets.layout) {
       if ((R.style || lay.rank_style || 'big') === 'big') boxes.push(block('#00', look('rank')));
       else {
         const L = { ...RANK_LIST, ...(lay.rank_list || {}) };
-        const n = rankEntries(project).length;
+        const n = Math.max(0, ...rankEntries(project).map((e) => e.n));
         const step = n > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (n - 1)) : L.gap;
         for (let i = 0; i < n; i++) boxes.push([L.x - 10, L.y0 + i * step - L.size * 0.65, (lay.text_band?.x1_beside_buttons ?? 880) - L.x + 20, L.size * 1.3]);
       }

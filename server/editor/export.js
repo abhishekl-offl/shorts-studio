@@ -31,6 +31,7 @@ export function hasOverlay(project) {
 }
 
 const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+const blurOf = (it) => (it.blur ? `,gblur=sigma=${n3(it.blur)}` : ''); // a blurred intro, as the player draws it
 const ffColor = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? `0x${c.slice(1)}` : 'black');
 
 /**
@@ -128,8 +129,8 @@ async function buildGraph(project, workDir, layout = readJson(path.join(cfg.data
       const file = resolveSrc(it.src);
       const info = await probe(file);
       const i = add(['-ss', n3(it.in), '-t', n3(seconds + 0.5), '-i', file]);
-      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]fps=${fps},`, k, AW, AH, false)},${tail}`);
-      else filters.push(`[${i}:v]fps=${fps},${viewFilter(it, info, seconds, AW, AH)},${tail}`);
+      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]fps=${fps},`, k, AW, AH, false)}${blurOf(it)},${tail}`);
+      else filters.push(`[${i}:v]fps=${fps},${viewFilter(it, info, seconds, AW, AH)}${blurOf(it)},${tail}`);
       if (info.hasAudio && !vTrack.muted && !it.muted && (it.gain_db ?? 0) > -60) placeAudio(`${i}:a`, info.audioChannels, seconds, it.start, it.gain_db ?? 0, 0, 0);
     } else if (it.type === 'freeze') {
       const file = resolveSrc(it.src);
@@ -137,8 +138,8 @@ async function buildGraph(project, workDir, layout = readJson(path.join(cfg.data
       const still = path.join(workDir, `hold_${k}.png`);
       await ffmpeg(['-ss', n3(it.at), '-i', file, '-frames:v', '1', still]);
       const i = add(['-loop', '1', '-framerate', String(fps), '-t', n3(seconds + 0.5), '-i', still]);
-      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]`, k, AW, AH, false)},${tail}`);
-      else filters.push(`[${i}:v]${viewFilter(it, info, seconds, AW, AH)},${tail}`);
+      if (fitMode(it, info, area) === 'contain' && !it.view) filters.push(`${blurFill(`[${i}:v]`, k, AW, AH, false)}${blurOf(it)},${tail}`);
+      else filters.push(`[${i}:v]${viewFilter(it, info, seconds, AW, AH)}${blurOf(it)},${tail}`);
     } else {
       // a text screen: its colour here, its words in the text layer (so reactions can sit on it, as in the editor)
       const i = add(['-f', 'lavfi', '-t', n3(seconds + 0.5), '-i', `color=c=${ffColor(cardColor(it))}:s=${AW}x${AH}:r=${fps}`]);

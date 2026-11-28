@@ -423,7 +423,7 @@ export function defaultBox(layout, mw, mh, corner, project) {
   const R = project?.ranking;
   if (R && (R.style || L.rank_style) === 'list') {
     const rl = { y0: 790, gap: 140, size: 66, y_last_max: 1480, ...(L.rank_list || {}) };
-    const n = rankEntries(project).length;
+    const n = Math.max(0, ...rankEntries(project).map((e) => e.n)); // rows, including a number never reached
     const step = n > 1 ? Math.min(rl.gap, (rl.y_last_max - rl.y0) / (n - 1)) : rl.gap;
     const bands = { top: [top, rl.y0 - rl.size * 0.65 - m], bottom: [rl.y0 + Math.max(0, n - 1) * step + rl.size * 0.65 + m, bottom] };
     const want = c.startsWith('top') ? 'top' : 'bottom';
@@ -544,9 +544,12 @@ export function rankEntries(project) {
   const starts = items.filter((it) => it.type === 'clip' && it.entry !== false);
   const total = totalDuration(project);
   const down = (project.ranking?.count || 'down') === 'down';
+  // counting down there is one number more than there are clips and the last one is never reached (5, 4, 3, 2 for
+  // 4 clips): viewers wait for number 1 (owner, 29 Nov 2026). tease: false turns it off.
+  const top = starts.length + (down && project.ranking?.tease !== false ? 1 : 0);
   return starts.map((it, i) => ({
     id: it.id,
-    n: down ? starts.length - i : i + 1,
+    n: down ? top - i : i + 1,
     start: it.start,
     end: i + 1 < starts.length ? starts[i + 1].start : total,
     label: it.rank_label || '',

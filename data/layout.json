@@ -1,5 +1,5 @@
 {
- "note": "Layout of a 1080 x 1920 Short, 28 Nov 2026. Safe zones: Devan Seenath's schematic (measured) and the retention rubric (iPhone side crop, text band). Ranking template: the structure of Aura Shorts (title band, clip below, rank list on the left that fills in), in our own font, colours and mark. Sources: research/shorts_layout_2026-11-28/. Title and mark never overlap: a title is at most 2 lines (it gets smaller to fit); in a ranking the mark sits under the title in the band, elsewhere the title sits below the mark. Rows 125 px apart (5 entries at most, y 790 to 1290) so our own line fits below at y 1430; labels at most 440 px wide; the arrow lands from 1.4 times its size in 0.3 s and does not pulse (REPORT.md, from the hits only).",
+ "note": "Layout of a 1080 x 1920 Short, 28 Nov 2026. Safe zones: Devan Seenath's schematic (measured) and the retention rubric (iPhone side crop, text band). Ranking template: the structure of Aura Shorts (title band, clip below, rank list on the left that fills in), in our own font, colours and mark. Sources: research/shorts_layout_2026-11-28/. Title and mark never overlap: a title is at most 2 lines (it gets smaller to fit); in a ranking the mark sits under the title in the band, elsewhere the title sits below the mark. Rows 125 px apart (5 entries at most, y 790 to 1290) so our own line fits below at y 1430; labels at most 440 px wide; the arrow lands from 1.4 times its size in 0.3 s and does not pulse (REPORT.md, from the hits only). Rankings (owner, 29 Nov 2026): our mark near the bottom of the clip, translucent (60%), just above YouTube's title area; the title centred in the band; one rank number more than there are clips, never reached.",
  "frame": {
   "w": 1080,
   "h": 1920
@@ -150,15 +150,15 @@
     "h": 1460
    },
    "watermark": {
-    "corner": "top-center",
+    "corner": "bottom-center",
     "x": 0,
-    "y": 392,
-    "h": 56,
-    "opacity": 0.9
+    "y": 402,
+    "h": 50,
+    "opacity": 0.6
    },
    "rank_style": "list",
    "title": {
-    "y": 310,
+    "y": 345,
     "size": 68,
     "w": 840
    },

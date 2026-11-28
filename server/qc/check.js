@@ -217,7 +217,7 @@ export function ownMark(layout, project) {
   const h = Number(m.h || 64);
   const w = h * 8; // the logo and the channel name beside it
   const x = m.corner?.includes('right') ? W - (m.x || 48) - w : m.corner?.endsWith('center') ? (W - w) / 2 + Number(m.x || 0) : Number(m.x || 48);
-  const y = Number(m.y || 180);
+  const y = m.corner?.startsWith('bottom') ? H - Number(m.y || 0) - h : Number(m.y || 180);
   return { names: [...names], boxes: [[x / W, y / H, w / W, (h * 1.4) / H].map((v) => Math.max(0, Math.min(1, v)))] };
 }
 
@@ -247,13 +247,14 @@ export function ownTextSpans(project, layout, total) {
       const band = fmt.text_band || layout.text_band || {};
       const right = Math.min(band.x1_beside_buttons ?? 880, band.x1 ?? 960);
       const rows = rankEntries(project).sort((a, b) => a.n - b.n);
-      const step = rows.length > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (rows.length - 1)) : L.gap;
-      const numW = (String(rows.length).length + 1) * L.size * 0.6;
-      rows.forEach((e, i) => {
+      const top = Math.max(0, ...rows.map((e) => e.n)); // a row per number, also one no clip reaches
+      const step = top > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (top - 1)) : L.gap;
+      const numW = (String(top).length + 1) * L.size * 0.6;
+      rows.forEach((e) => {
         if (!e.label) return;
         const lx = L.x + numW + L.size * 0.25;
         const labelW = Math.min(Math.max(40, Math.min(L.w, right - lx)), String(e.label).replace(/[*_]/g, '').length * L.label_size * 0.55);
-        add([L.x, L.y0 + i * step - L.size * 0.6, lx - L.x + labelW, L.size * 1.2], e.start, total, 20);
+        add([L.x, L.y0 + (e.n - 1) * step - L.size * 0.6, lx - L.x + labelW, L.size * 1.2], e.start, total, 20);
       });
     }
   }

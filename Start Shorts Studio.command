@@ -14,6 +14,8 @@ fi
 URL="http://127.0.0.1:4777/"
 # a tab in the Chrome you already use (falls back to the default browser if Chrome is not installed)
 show() { open -a "Google Chrome" "$URL" 2>/dev/null || open "$URL"; }
+[[ "$1" == "quiet" ]] && show() { :; } # started again after an update: no new tab
+printf '\e]0;Start Shorts Studio\a' # the window title the tidy-up looks for
 # close this Terminal window once the script has finished (so nothing is left open)
 tidy() { (sleep 0.6; osascript -e 'tell application "Terminal" to close (every window whose name contains "Start Shorts Studio")' >/dev/null 2>&1) & disown; }
 if curl -s -o /dev/null "$URL"; then

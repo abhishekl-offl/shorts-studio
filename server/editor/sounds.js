@@ -51,7 +51,8 @@ export function warmLeads() {
     for (const s of loadSounds().sounds) {
       if (leads.has(s.file)) continue;
       try {
-        leads.set(s.file, leadOf(await peaks(path.join(cfg.sfxLibrary, 'sounds', s.file))));
+        // effects from 10% of their peak (keeps a soft first word), music from 25% (skips a quiet fade-in)
+        leads.set(s.file, leadOf(await peaks(path.join(cfg.sfxLibrary, 'sounds', s.file)), s.kind === 'music' ? 0.25 : 0.1));
         s.lead = leads.get(s.file);
       } catch (err) {
         console.warn(`could not measure ${s.file}: ${err.message}`);

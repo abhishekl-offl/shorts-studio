@@ -32,7 +32,7 @@ test('a ranking has a title band and the clip below it; a diary reel uses the wh
   assert.equal(M.bandColor(layout, { ...p, format: 'oops_diary' }), null);
   assert.deepEqual(M.clipArea(layout, { ...p, format: undefined }), { x: 0, y: 0, w: 1080, h: 1920 });
   // the format's watermark is merged over the shared one
-  assert.equal(M.layoutFor(layout, p).watermark.corner, 'top-center');
+  assert.equal(M.layoutFor(layout, p).watermark.corner, 'bottom-center');
   assert.equal(M.layoutFor(layout, { format: 'oops_diary' }).watermark.corner, 'top-left');
 });
 
@@ -76,7 +76,7 @@ test('the default reaction box stays clear of YouTube and inside the clip area',
         const b = M.defaultBox(layout, mw, mh, corner, p);
         assert.ok(inside(b, area), `${format} ${corner} ${mw}x${mh} inside the clip area: ${JSON.stringify(b)}`);
         for (const z of zones) assert.ok(!overlaps(b, z), `${format} ${corner} ${mw}x${mh} clear of ${JSON.stringify(z)}: ${JSON.stringify(b)}`);
-        if (format === 'ranking') for (const row of ownTextBoxes(p, 1, layout).slice(1, 4).map(box)) assert.ok(!overlaps(b, row), `${corner} ${mw}x${mh} clear of the rank list row ${JSON.stringify(row)}: ${JSON.stringify(b)}`);
+        if (format === 'ranking') for (const row of ownTextBoxes(p, 1, layout).slice(1, -1).map(box)) assert.ok(!overlaps(b, row), `${corner} ${mw}x${mh} clear of the rank list row ${JSON.stringify(row)}: ${JSON.stringify(b)}`);
       }
     }
   }
@@ -94,24 +94,25 @@ test('stars and underscores colour words and are not shown', () => {
   assert.equal(plainText('Line one\n*Line* two'), 'Line one\nLine two');
 });
 
-test('the mark in a ranking sits centred under the title, inside the band, clear of the title', () => {
+test('the mark in a ranking sits centred near the bottom, translucent, above YouTube\'s title area', () => {
   const p = ranking();
   const m = markBox(p); // markBox reads the loaded layout in the browser; here give it the same through ownTextBoxes
   assert.ok(m.h > 0);
   const boxes = ownTextBoxes(p, 1, layout).map(box);
   const mark = boxes[boxes.length - 1];
   assert.ok(Math.abs(mark.x + mark.w / 2 - 540) < 2, `centred: ${JSON.stringify(mark)}`);
-  assert.ok(mark.y >= 240 && mark.y + mark.h <= 460 + 16, `in the band: ${JSON.stringify(mark)}`);
+  assert.ok(mark.y > 1300 && mark.y + mark.h <= 1520 + 8, `near the bottom, above YouTube's title area: ${JSON.stringify(mark)}`);
+  assert.ok(M.layoutFor(layout, p).watermark.opacity < 1, 'translucent');
 });
 
 test('our own words: title, one row per entry and the mark; the rows stay over a punchline and step aside for a text screen', () => {
   const p = ranking({ after: true });
   const during = ownTextBoxes(p, 5, layout);
-  assert.equal(during.length, 1 + 3 + 1, JSON.stringify(during));
-  const rows = during.slice(1, 4).map(box);
+  assert.equal(during.length, 1 + 4 + 1, JSON.stringify(during)); // 3 clips: rows 1 to 4 (number 1 is never reached)
+  const rows = during.slice(1, 5).map(box);
   for (const r of rows) assert.ok(r.x >= 60 && r.x + r.w <= 900, JSON.stringify(r));
-  assert.ok(rows[2].y + rows[2].h <= 1520, 'the last row is above YouTube\'s description');
-  assert.equal(ownTextBoxes(p, 12, layout).length, 1 + 3 + 1, 'a full-screen reaction keeps the list on top, as in the hits');
+  assert.ok(rows[3].y + rows[3].h <= 1520, 'the last row is above YouTube\'s description');
+  assert.equal(ownTextBoxes(p, 12, layout).length, 1 + 4 + 1, 'a full-screen reaction keeps the list on top, as in the hits');
   const withCard = ownTextBoxes(ranking({ card: true }), 12, layout);
   assert.equal(withCard.length, 1 + 1 + 1, JSON.stringify(withCard)); // the card's words, the title and the mark
 });
