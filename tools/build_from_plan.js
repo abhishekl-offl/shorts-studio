@@ -1,7 +1,7 @@
 // Build a first cut of a ranking Short from a short plan file: the clips in order, where each one starts and ends,
 // a hold (freeze, with an optional push-in) on its key moment, the sounds he asked for or Claude picks by his rules,
 // a teaser label, our own line after the payoff, an optional arrow and reaction cutaway, the default music, the riser
-// under the intro only and his air whoosh on each cut between entries. The rules come from CLAUDE.md ("His decisions",
+// under the intro only and his whoosh on each cut between entries. The rules come from CLAUDE.md ("His decisions",
 // 8b); times in the plan are seconds in each source clip.
 //
 //   node tools/build_from_plan.js projects/<id>/plan.json      (replaces an earlier cut of the same project)
@@ -194,12 +194,10 @@ if (intro) {
   sfx.push({ ...soundItem(intro.riser.best, { start: r3(Math.max(0, intro.dur - intro.riserLen)), gain_db: -8, slot: intro.riser.slot, fade_out: 0.03 }), in: 0, out: intro.riserLen });
 }
 if (plan.transition !== false) {
-  // between entries: his air whoosh (Cinematic Air Whoosh 2, his default transition, 29 Nov 2026) with its peak on the
-  // cut. The riser is only for the intro, never between entries. The file is in the channel's assets, not the library.
-  const W = { src: 'yt:assets/sfx/sdanezis-cinematic-air-whoosh-2-597160.mp3', seconds: 2.904, in: 0.55, peak: 1.21, out: 1.8 };
-  const alts = ['whoosh-wind.mp3', 'tiktok-core.mp3'].map((f) => ({ sound: f, why: 'A library transition sound' }));
-  const slot = { when: ['Transition', 'Scene Change', 'Swap'], moment: 'His air whoosh on the cut into the next entry', alts, picked_by: 'owner' };
-  for (const x of entries.slice(1)) sfx.push({ id: M.newId('a'), type: 'audio', src: W.src, srcDur: W.seconds, label: 'Air whoosh', start: r3(x.start - (W.peak - W.in)), in: W.in, out: W.out, gain_db: -12, anchor: 'cut', fade_out: 0.1, slot });
+  // between entries: the library Whoosh starting on the cut, at -6 dB (his pick, 29 Nov 2026: he swapped the air whoosh
+  // for it by hand in the crocodile Short). The riser is only for the intro, never between entries.
+  const { best, slot } = namedSound('whoosh-wind.mp3', 'His whoosh on the cut into the next entry');
+  for (const x of entries.slice(1)) sfx.push(soundItem(best, { start: x.start, gain_db: -6, slot, anchor: 'cut' }));
 }
 for (const x of entries) {
   for (const s of x.e.sounds || []) {
