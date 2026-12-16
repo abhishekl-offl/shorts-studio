@@ -1,7 +1,7 @@
 // Keeps the clip library in step with its media/ folder, and checks every clip for other people's watermarks.
 //
-// FolderSync: a video he drops into media/ by hand becomes a record that asks for its details; a file he edits and
-// puts back under the same name is measured again (new thumbnail, new watermark check, his labels kept); a record
+// FolderSync: a video dropped into media/ becomes a record that asks for its details; a file edited and put back
+// under the same name is measured again (new thumbnail, new watermark check, the labels kept); a record
 // whose file has gone is marked missing (never deleted). It looks when the folder changes and every 10 seconds.
 //
 // MarkQueue: one watermark check at a time in the background (server/qc/watermark.js). The owner's own answer
@@ -50,7 +50,7 @@ export class MarkQueue extends EventEmitter {
     this.check = check;
     this.queue = []; // ids waiting
     this.running = null;
-    this.forced = new Set(); // ids he asked to check again (run even when he has given his own answer)
+    this.forced = new Set(); // ids the owner asked to check again (run even when the owner has answered)
     this.again = new Set(); // ids asked for while their own check ran (the file may have changed): checked once more
   }
 
@@ -126,20 +126,19 @@ export class MarkQueue extends EventEmitter {
 
 export class FolderSync extends EventEmitter {
   /**
-   * dir: the clip library folder. busy(): names (without extension) of files a download is putting in place.
-   * marks: a MarkQueue (or null). settleMs: how long a new or changed file must stay the same before it counts.
+   * dir: the clip library folder. marks: a MarkQueue (or null). settleMs: how long a new or changed file must stay the same before it counts.
    */
-  constructor({ library, dir, busy = () => new Set(), marks = null, settleMs = 2000, intervalMs = 10000 }) {
+  constructor({ library, dir, marks = null, settleMs = 2000, intervalMs = 10000 }) {
     super();
     this.library = library;
     this.dir = dir;
     this.media = path.join(dir, 'media');
-    this.busy = busy;
     this.marks = marks;
     this.settleMs = settleMs;
     this.intervalMs = intervalMs;
     this.pending = new Map();
     this.broken = new Map(); // name -> "size:mtime" of a file that could not be read, so it is not retried until it changes
+    this.warned = false; // ffmpeg is missing: said once, not at every look
     this.scanning = null;
     this.again = false;
   }
@@ -204,7 +203,7 @@ export class FolderSync extends EventEmitter {
       }
     }
     const now = Date.now();
-    const plan = planSync(this.library.all(), files, { pending: this.pending, now, settleMs: this.settleMs, busy: this.busy() });
+    const plan = planSync(this.library.all(), files, { pending: this.pending, now, settleMs: this.settleMs });
     this.pending = plan.pending;
     const stamp = new Date(now).toISOString();
     let changed = 0;
@@ -237,7 +236,13 @@ export class FolderSync extends EventEmitter {
       if (!info.hasVideo && !IMAGE.test(f.name)) throw new Error('no picture');
       this.broken.delete(f.name);
       return info;
-    } catch {
+    } catch (err) {
+      // nothing wrong with the file: it is read once ffmpeg is there
+      if (err.toolMissing) {
+        if (!this.warned) console.error(`New clips cannot be read: ${err.message}`);
+        this.warned = true;
+        return null;
+      }
       this.broken.set(f.name, key);
       return null;
     }
@@ -258,10 +263,8 @@ export class FolderSync extends EventEmitter {
       tags: [],
       score: null,
       note: '',
-      source: { site: 'local', url: null, shortcode: null, item: 1, of: 1, username: null, caption: '', taken_at: null },
       media: mediaFacts(info),
       file_mtime_ms: f.mtimeMs,
-      origin: 'added_by_hand',
       needs_details: true,
       watermark: { status: 'unchecked', items: [], by: 'auto' },
     });
@@ -284,7 +287,7 @@ export class FolderSync extends EventEmitter {
       c.file_changed_at = stamp;
       c.updated_at = stamp;
       if (c.watermark?.by === 'owner') {
-        c.watermark.file_changed_at = stamp; // his answer stays; the page says it predates the change
+        c.watermark.file_changed_at = stamp; // the answer stays; the page says it predates the change
         c.watermark.auto = null; // what the check saw was the old file: "Let the check decide" checks the new one
       } else c.watermark = { status: 'unchecked', items: [], by: 'auto' };
     });

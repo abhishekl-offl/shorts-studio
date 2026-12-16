@@ -1,16 +1,18 @@
 // The clip library and its media/ folder: files dropped in by hand, files edited and put back, files gone; the
 // owner's watermark answers; the watermark check queue. Uses throwaway folders and small made-up videos.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { cfg } from '../server/lib/config.js';
 import { run } from '../server/lib/ff.js';
-import { idFromFileName, isMediaFile, Library, planSync } from '../server/collector/library.js';
-import { FolderSync, MarkQueue } from '../server/collector/sync.js';
+import { idFromFileName, isMediaFile, Library, planSync } from '../server/library/library.js';
+import { FolderSync, MarkQueue } from '../server/library/sync.js';
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `ss-${name}-`));
+const noFfmpeg = [cfg.ffmpeg, cfg.ffprobe].some((cmd) => spawnSync(cmd, ['-version']).error) && 'needs ffmpeg and ffprobe';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function makeVideo(file, seconds, colour = 'blue') {
@@ -36,16 +38,16 @@ test('a new file counts only once two looks a while apart saw it the same', () =
   assert.deepEqual(q.add, []);
 });
 
-test('files that are not clips, hidden files and downloads in progress are left alone', () => {
+test('files that are not clips, hidden files and half-written files are left alone', () => {
   assert.equal(isMediaFile('a.mp4'), true);
   assert.equal(isMediaFile('A.MOV'), true);
   assert.equal(isMediaFile('pic.jpeg'), true);
   assert.equal(isMediaFile('.DS_Store'), false);
-  assert.equal(isMediaFile('ig_X.part.mp4'), false);
+  assert.equal(isMediaFile('clip.part.mp4'), false);
   assert.equal(isMediaFile('notes.txt'), false);
-  const files = [{ name: 'ig_NEW.mp4', size: 5, mtimeMs: 1 }];
-  let p = planSync([], files, { now: 0, busy: new Set(['ig_NEW']) });
-  p = planSync([], files, { now: 5000, pending: p.pending, busy: new Set(['ig_NEW']) });
+  const files = [{ name: 'clip.part.mp4', size: 5, mtimeMs: 1 }, { name: 'notes.txt', size: 5, mtimeMs: 1 }];
+  let p = planSync([], files, { now: 0 });
+  p = planSync([], files, { now: 5000, pending: p.pending });
   assert.deepEqual(p.add, []);
 });
 
@@ -105,7 +107,7 @@ test('giving details clears the prompt; the owner\'s watermark answer is kept ap
 });
 
 // ---------------------------------------------------------------- the folder, for real
-test('folder sync: dropped in, edited, gone and back', async () => {
+test('folder sync: dropped in, edited, gone and back', { skip: noFfmpeg }, async () => {
   const dir = tmp('sync');
   const lib = new Library(dir);
   lib.ensureDirs();
@@ -122,7 +124,6 @@ test('folder sync: dropped in, edited, gone and back', async () => {
   const [r] = lib.all();
   assert.equal(r.id, 'Funny_dog');
   assert.equal(r.file, 'media/Funny dog.mp4');
-  assert.equal(r.origin, 'added_by_hand');
   assert.equal(r.needs_details, true);
   assert.ok(Math.abs(r.media.duration - 2) < 0.2);
   assert.ok(fs.existsSync(path.join(dir, r.thumb)));
@@ -157,7 +158,7 @@ test('folder sync: dropped in, edited, gone and back', async () => {
   assert.equal(lib.all().length, 1);
 });
 
-test('a file that cannot be read is left alone until it changes', async () => {
+test('a file that cannot be read is left alone until it changes', { skip: noFfmpeg }, async () => {
   const dir = tmp('broken');
   const lib = new Library(dir);
   lib.ensureDirs();
@@ -168,6 +169,29 @@ test('a file that cannot be read is left alone until it changes', async () => {
   await sync.scan();
   assert.equal(lib.all().length, 0);
   assert.ok(sync.broken.has('broken.mp4'));
+});
+
+test('without ffmpeg a dropped clip is not taken for a broken file, and the message says what to install', async (t) => {
+  const saved = cfg.ffprobe;
+  cfg.ffprobe = path.join(os.tmpdir(), 'no-such-folder', 'ffprobe');
+  const log = t.mock.method(console, 'error', () => {});
+  try {
+    const dir = tmp('noffmpeg');
+    const lib = new Library(dir);
+    lib.ensureDirs();
+    const sync = new FolderSync({ library: lib, dir, settleMs: 10 });
+    fs.writeFileSync(path.join(dir, 'media', 'clip.mp4'), 'x');
+    for (let look = 0; look < 3; look++) {
+      await sync.scan();
+      await wait(20);
+    }
+    assert.equal(lib.all().length, 0);
+    assert.equal(sync.broken.size, 0, 'it is read once ffmpeg is there');
+    assert.equal(log.mock.callCount(), 1, 'said once, not at every look');
+    assert.match(log.mock.calls[0].arguments[0], /ffprobe was not found\. Install ffmpeg/);
+  } finally {
+    cfg.ffprobe = saved;
+  }
 });
 
 test('watermark queue: one at a time, the owner\'s answer is never replaced', async () => {

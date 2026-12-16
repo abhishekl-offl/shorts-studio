@@ -1,5 +1,6 @@
-// Clip library page: browse saved clips, change their labels, give details to clips added by hand, see which clips
-// carry someone else's watermark, add a clip from a pasted link, and pick clips to start a reel.
+// Clip library page: browse the clips, change their labels, give details to new ones, see which clips carry someone
+// else's watermark, which are made with AI and which videos already use them, and pick clips to copy their ids for
+// Claude or to start a reel.
 
 const $ = (s) => document.querySelector(s);
 
@@ -30,7 +31,7 @@ const tidyTag = (t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ' ').
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fileName = (rel) => String(rel || '').split('/').pop();
 
-const S = { clips: [], cats: [], scoreMax: 10, tags: [], selecting: false, picked: [], f: { cat: '', tag: '', min: 0, mark: '', q: '', sort: 'new' } };
+const S = { clips: [], cats: [], scoreMax: 10, tags: [], projects: null, usedBy: new Map(), selecting: false, picked: [], f: { cat: '', tag: '', min: 0, mark: '', q: '', sort: 'new' } };
 const catName = (id) => S.cats.find((c) => c.id === id)?.name || 'No category';
 const byId = (id) => S.clips.find((c) => c.id === id);
 
@@ -44,10 +45,18 @@ function toast(text, kind = 'good') {
 async function copyText(text, said) {
   try {
     await navigator.clipboard.writeText(text);
-    toast(said || 'Copied.');
+    return toast(said || 'Copied.');
   } catch {
-    toast('Could not copy. Select the text and copy it by hand.', 'bad');
+    // where the clipboard API is not allowed, the older way still copies during the click
+    const box = h('textarea', { style: 'position:fixed;left:0;top:0;opacity:0' });
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand('copy');
+    box.remove();
+    if (ok) return toast(said || 'Copied.');
   }
+  toast(`Could not copy. Copy it by hand: ${text}`, 'bad');
 }
 
 // ---------------------------------------------------------------- watermark labels
@@ -72,6 +81,28 @@ const markGroup = (c) => {
   const s = markLabel(c).state;
   return s === 'checking' ? 'unchecked' : s;
 };
+
+// ---------------------------------------------------------------- AI labels
+/**
+ * {state, short, long} for whether a clip is made with AI. state: ai, real, maybe, unchecked. Claude judges from the
+ * frames (node cli.js ai); his word wins.
+ */
+function aiLabel(c) {
+  const a = c.ai;
+  const mine = a?.by === 'owner';
+  if (a?.status === 'ai') return { state: 'ai', short: 'AI', long: mine ? 'You said it is made with AI.' : `Claude: made with AI. ${a.why}` };
+  if (a?.status === 'real') return { state: 'real', short: 'Not AI', long: mine ? 'You said it is not AI.' : `Claude: real footage. ${a.why}` };
+  if (a?.status === 'unsure') return { state: 'maybe', short: 'Maybe AI', long: `Claude is not sure. ${a.why}` };
+  return { state: 'unchecked', short: 'AI not checked', long: 'Not checked for AI yet. Ask Claude to check it, or answer it yourself.' };
+}
+
+// ---------------------------------------------------------------- the videos a clip is in
+/** File in the clip library -> the projects that show it, newest first (the order /api/projects gives). */
+function usage(projects) {
+  const by = new Map();
+  for (const p of projects) for (const f of p.clips || []) by.set(f, [...(by.get(f) || []), p]);
+  return by;
+}
 
 // ---------------------------------------------------------------- the label form (category, tags, score, note)
 function labelForm(start, { note = false } = {}) {
@@ -143,6 +174,11 @@ function labelForm(start, { note = false } = {}) {
     setCategory,
     setScore,
     focusTags: () => input.focus(),
+    /** The labels as they stand, unsaved changes included (a tag still being typed too), to carry across a redraw. */
+    values() {
+      if (tidyTag(input.value)) add(input.value);
+      return { category: v.category, tags: [...v.tags], score: v.score, ...(noteEl ? { note: noteEl.value } : {}) };
+    },
     /** The labels as they stand, or null (with the missing part marked) if category or score is not set. */
     read() {
       if (tidyTag(input.value)) add(input.value);
@@ -155,8 +191,8 @@ function labelForm(start, { note = false } = {}) {
 }
 
 /**
- * The same keys as the Save clip panel, while a label form is on screen: a letter picks the category, 1 to 9 and 0
- * pick the score, / goes to the tags box, Enter saves. Typing in a box is left alone.
+ * Keys while a label form is on screen: a letter picks the category, 1 to 9 and 0 pick the score, / goes to the
+ * tags box, Enter saves. Typing in a box is left alone.
  */
 let formKeys = null;
 function useFormKeys(form, onEnter) {
@@ -205,7 +241,7 @@ function shown() {
     if (min && (c.score || 0) < min) return false;
     if (mark && markGroup(c) !== mark) return false;
     if (!words.length) return true;
-    const hay = [c.id, fileName(c.file), c.source?.username, c.source?.caption, c.note, catName(c.category), ...(c.tags || [])].join(' ').toLowerCase();
+    const hay = [c.id, fileName(c.file), c.note, catName(c.category), ...(c.tags || [])].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   });
   const by = {
@@ -240,6 +276,8 @@ function drawFilters() {
 
 function card(c) {
   const mark = markLabel(c);
+  const ai = aiLabel(c);
+  const used = S.projects ? S.usedBy.get(c.file) || [] : null; // null: the project list could not be read
   const pickNo = S.picked.indexOf(c.id) + 1;
   const open = () => (S.selecting ? togglePick(c) : openClip(c));
   return h(
@@ -261,7 +299,7 @@ function card(c) {
       'div',
       { class: 'pic' },
       c.thumb_url ? h('img', { src: c.thumb_url, alt: '', loading: 'lazy' }) : null,
-      c.score ? h('span', { class: 'badge score', text: String(c.score) }) : null,
+      h('div', { class: 'tl' }, c.score ? h('span', { class: 'badge score', text: String(c.score) }) : null, h('span', { class: `badge ai-badge ${ai.state}`, title: ai.long, text: ai.short })),
       c.media?.duration ? h('span', { class: 'badge len', text: clock(c.media.duration) }) : null,
       h('span', { class: `badge mark ${mark.state}`, title: mark.long, text: mark.short }),
       pickNo ? h('span', { class: 'pickno', text: String(pickNo) }) : S.selecting ? h('span', { class: 'pickno empty' }) : null,
@@ -272,8 +310,17 @@ function card(c) {
       'div',
       { class: 'meta' },
       h('div', { class: 'cat', text: c.category ? catName(c.category) : 'No category yet' }),
-      h('div', { class: 'who', text: c.source?.username ? `@${c.source.username}` : c.origin === 'added_by_hand' ? fileName(c.file) : c.source?.site || '' }),
+      h('div', { class: 'who', text: fileName(c.file) }),
       h('div', { class: 'tags', text: (c.tags || []).join(', ') }),
+      h(
+        'div',
+        { class: 'used', title: used?.length ? 'The videos this clip is in' : '' },
+        !used
+          ? null
+          : used.length
+            ? used.map((p) => h('span', { class: 'u', title: p.channel_name ? `${p.short} (${p.channel_name})` : p.name }, p.mark ? h('img', { src: p.mark, alt: '', class: p.channel || '' }) : null, h('span', { class: 't', text: p.short })))
+            : h('span', { class: 'none', text: 'Not used yet' }),
+      ),
       h(
         'div',
         { class: 'idrow' },
@@ -300,7 +347,7 @@ function drawGrid() {
   $('#grid').classList.toggle('selecting', S.selecting);
   const empty = $('#empty');
   empty.hidden = list.length > 0;
-  empty.textContent = S.clips.length ? 'No clips match these filters.' : 'No clips yet. Press S on a clip while you browse (see the home page), paste a link above, or drop a video into the clip folder.';
+  empty.textContent = S.clips.length ? 'No clips match these filters.' : 'No clips yet. Drop video files into the clip folder and they show up here.';
   drawNeeds();
   drawPickbar();
 }
@@ -311,16 +358,27 @@ function drawNeeds() {
   $('#needs-text').textContent = need.length === 1 ? '1 clip needs details: a category and a score.' : `${need.length} clips need details: a category and a score.`;
 }
 
-const SIG = (list) => list.map((c) => [c.id, c.updated_at, c.watermark?.status, c.watermark?.by, c.missing ? 1 : 0, c.needs_details ? 1 : 0].join(':')).join('|');
+// what the page shows of each clip, and which projects use which files: a change in either redraws the page
+const SIG = (list, projects) =>
+  list.map((c) => [c.id, c.updated_at, c.watermark?.status, c.watermark?.by, JSON.stringify(c.ai ?? null), c.missing ? 1 : 0, c.needs_details ? 1 : 0].join(':')).join('|') +
+  '#' +
+  (projects || []).map((p) => [p.id, p.short, p.mark, ...(p.clips || [])].join(':')).join('|');
+// The editor half may be missing or stopped, or a project file unreadable: then null, and the page keeps the last
+// list it read (or, before any, shows no "used in" row at all rather than a false "Not used yet").
+const projectsNow = () => api('GET', '/api/projects').then((list) => (Array.isArray(list) ? list : null), () => null);
 let lastSig = '';
 async function load() {
-  const [cats, clips, tags] = await Promise.all([api('GET', '/api/categories'), api('GET', '/api/clips'), api('GET', '/api/tags')]);
+  const [cats, clips, tags, projects] = await Promise.all([api('GET', '/api/categories'), api('GET', '/api/clips'), api('GET', '/api/tags'), projectsNow()]);
   S.cats = cats.categories || [];
   S.scoreMax = cats.score_max || 10;
   S.clips = clips.clips || [];
   S.tags = tags.tags || [];
+  if (projects) {
+    S.projects = projects;
+    S.usedBy = usage(projects);
+  }
   S.picked = S.picked.filter((id) => byId(id) && !byId(id).missing);
-  lastSig = SIG(S.clips);
+  lastSig = SIG(S.clips, S.projects);
   drawFilters();
   drawGrid();
 }
@@ -332,8 +390,8 @@ async function poll() {
     const c = st.checks || {};
     $('#checks').textContent = c.running ? `Checking for watermarks${c.waiting ? ` (${c.waiting + 1} to go)` : ''}.` : '';
     if (!modal.hidden || document.hidden) return;
-    const { clips } = await api('GET', '/api/clips');
-    if (SIG(clips) !== lastSig) await load();
+    const [{ clips }, projects] = await Promise.all([api('GET', '/api/clips'), projectsNow()]);
+    if (SIG(clips, projects || S.projects) !== lastSig) await load();
   } catch {
     /* Shorts Studio stopped: the next poll tries again */
   }
@@ -396,7 +454,8 @@ function markSection(c, after) {
                 toast('Checking. It takes a few seconds.');
                 setTimeout(async () => {
                   await load();
-                  if (!modal.hidden) after(byId(c.id));
+                  // only if this clip's window is still the one on screen, and from its form as it is now
+                  if (openWin?.id === c.id && modal.firstChild === openWin.el) openWin.redraw(byId(c.id));
                 }, 6000);
               } catch (err) {
                 toast(err.message, 'bad');
@@ -407,10 +466,42 @@ function markSection(c, after) {
   );
 }
 
+function aiSection(c, after) {
+  const ai = aiLabel(c);
+  const mine = c.ai?.by === 'owner';
+  const said = mine ? c.ai.claude : null;
+  const set = async (answer) => {
+    try {
+      await api('PATCH', `/api/clips/${encodeURIComponent(c.id)}`, { ai: answer });
+      toast(answer !== 'auto' ? 'Saved your answer.' : said ? "Claude's answer counts again." : 'Cleared. The clip counts as not checked for AI again.');
+      await load();
+      after(byId(c.id));
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  return h(
+    'div',
+    { class: 'marks' },
+    h('h3', { text: 'Made with AI?' }),
+    h('div', { class: `aitext ${ai.state}`, text: ai.long }),
+    said ? h('div', { class: 'facts', text: `Claude said: ${{ ai: 'made with AI', real: 'real footage', unsure: 'not sure' }[said.status] || said.status}. ${said.why}` }) : null,
+    h(
+      'div',
+      { class: 'row wrap' },
+      h('button', { type: 'button', class: `btn small${mine && c.ai.status === 'ai' ? ' on' : ''}`, text: 'Yes, made with AI', onclick: () => set('yes') }),
+      h('button', { type: 'button', class: `btn small${mine && c.ai.status === 'real' ? ' on' : ''}`, text: 'Not AI', onclick: () => set('no') }),
+      mine ? h('button', { type: 'button', class: 'btn small ghost', text: said ? "Use Claude's answer" : 'Clear my answer', onclick: () => set('auto') }) : null,
+    ),
+  );
+}
+
+let openWin = null; // the clip window on screen: {id, el, redraw}
 function openClip(c) {
   if (!c) return closeModal();
   const form = labelForm(c, { note: true });
-  const src = c.source || {};
+  // after a watermark or AI answer: the window again, with the label changes he has not saved yet kept
+  const redraw = (fresh) => openClip(fresh && { ...fresh, ...form.values() });
   const m = c.media || {};
   const save = async () => {
     const labels = form.read();
@@ -451,12 +542,11 @@ function openClip(c) {
       h(
         'div',
         { class: 'side' },
-        h('h2', { text: src.username ? `@${src.username}` : c.origin === 'added_by_hand' ? fileName(c.file) : src.site || c.id }),
+        h('h2', { text: fileName(c.file) }),
         h('div', { class: 'facts' }, h('code', { text: c.id }), ' ', h('button', { type: 'button', class: 'copy', text: 'Copy id', onclick: () => copyText(c.id, `Copied ${c.id}`) })),
-        h('div', { class: 'facts', text: [c.origin === 'added_by_hand' ? 'added to the folder by hand' : src.site, src.of > 1 ? `item ${src.item} of ${src.of}` : '', clock(m.duration), m.width ? `${m.width} x ${m.height}` : '', m.bytes ? `${(m.bytes / 1048576).toFixed(1)} MB` : '', `saved ${day(c.saved_at)}`, c.file_changed_at ? `file changed ${day(c.file_changed_at)}` : ''].filter(Boolean).join(' · ') }),
-        src.url ? h('div', { class: 'facts' }, h('a', { href: src.url, target: '_blank', rel: 'noreferrer', text: 'Open the original post' })) : null,
-        src.caption ? h('div', { class: 'facts', text: src.caption.replace(/\s+/g, ' ').slice(0, 220) }) : null,
-        markSection(c, openClip),
+        h('div', { class: 'facts', text: [clock(m.duration), m.width ? `${m.width} x ${m.height}` : '', m.bytes ? `${(m.bytes / 1048576).toFixed(1)} MB` : '', `added ${day(c.saved_at)}`, c.file_changed_at ? `file changed ${day(c.file_changed_at)}` : ''].filter(Boolean).join(' · ') }),
+        markSection(c, redraw),
+        aiSection(c, redraw),
         form.el,
         h(
           'div',
@@ -472,6 +562,7 @@ function openClip(c) {
   );
   useFormKeys(form, save);
   modal.hidden = false;
+  openWin = { id: c.id, el: modal.firstChild, redraw };
 }
 
 // ---------------------------------------------------------------- clips that need details (dropped in by hand)
@@ -537,18 +628,20 @@ function setSelecting(on) {
   S.selecting = on;
   if (!on) S.picked = [];
   $('#select').classList.toggle('on', on);
-  $('#select').textContent = on ? 'Selecting: click clips in order' : 'Select clips to make a reel';
+  $('#select').textContent = on ? 'Selecting: click clips to pick them' : 'Select clips';
   drawGrid();
 }
 function drawPickbar() {
   const bar = $('#pickbar');
   bar.hidden = !S.selecting;
   const n = S.picked.length;
-  $('#pick-text').textContent = n ? `${n} ${n === 1 ? 'clip' : 'clips'} picked (${clock(S.picked.reduce((t, id) => t + (byId(id)?.media?.duration || 0), 0))} in all). The numbers show the order.` : 'Click clips in the order you want them in the reel.';
+  $('#pick-text').textContent = n ? `${n} ${n === 1 ? 'clip' : 'clips'} picked (${clock(S.picked.reduce((t, id) => t + (byId(id)?.media?.duration || 0), 0))} in all). The numbers show the order.` : 'Click clips to pick them. Then copy their ids for Claude, or make a reel.';
+  $('#pick-copy').disabled = !n;
   $('#pick-make').disabled = !n;
   document.body.classList.toggle('with-pickbar', S.selecting);
 }
 $('#select').addEventListener('click', () => setSelecting(!S.selecting));
+$('#pick-copy').addEventListener('click', () => copyText(S.picked.join(', '), `Copied ${S.picked.length} clip ${S.picked.length === 1 ? 'id' : 'ids'}. Paste ${S.picked.length === 1 ? 'it' : 'them'} into the chat with Claude.`));
 $('#pick-clear').addEventListener('click', () => ((S.picked = []), drawGrid()));
 $('#pick-done').addEventListener('click', () => setSelecting(false));
 $('#pick-make').addEventListener('click', () => openMakeReel());
@@ -662,120 +755,6 @@ $('#open-folder').addEventListener('click', async () => {
   }
 });
 
-/** What a pasted link turned out to hold: pick items, label them, download. */
-function openFound({ media, saved }) {
-  const items = media.items;
-  const videos = items.filter((it) => it.kind === 'video');
-  const picked = new Set(videos.length === 1 ? [videos[0].index] : []);
-  const firstSaved = Object.values(saved || {})[0];
-  const form = labelForm(firstSaved || {});
-  const picksHead = h('h3', { text: 'Pick the ones you want' });
-  const picks = h('div', { class: 'picks' });
-  const drawPicks = () =>
-    picks.replaceChildren(
-      ...items.map((it) =>
-        h(
-          'button',
-          { type: 'button', class: `pick${picked.has(it.index) ? ' on' : ''}${it.kind === 'image' ? ' photo' : ''}`, onclick: () => ((picked.has(it.index) ? picked.delete(it.index) : picked.add(it.index)), picksHead.classList.remove('miss'), drawPicks()) },
-          it.thumb ? h('img', { src: it.thumb, alt: '', referrerpolicy: 'no-referrer' }) : null,
-          h('span', { class: 'n', text: String(it.index) }),
-          h('span', { class: 'd', text: it.kind === 'image' ? 'Photo' : `▶ ${clock(it.duration)}`.trim() }),
-          saved?.[it.index] ? h('span', { class: 'sv', text: 'Saved' }) : null,
-        ),
-      ),
-    );
-  drawPicks();
-  const many = items.length > 1 || items[0]?.kind === 'image';
-  const download = async () => {
-    const labels = form.read();
-    picksHead.classList.toggle('miss', !picked.size);
-    if (!picked.size) return toast('Tick at least one item.', 'bad');
-    if (!labels) return toast('Pick a category and a score first.', 'bad');
-    try {
-      await api('POST', '/api/save', {
-        site: media.site,
-        key: media.key,
-        url: media.url,
-        username: media.username,
-        caption: media.caption,
-        taken_at: media.taken_at,
-        of: items.length,
-        items: items.filter((it) => picked.has(it.index)).map((it) => ({ index: it.index, kind: it.kind, url: it.url, via: it.via })),
-        meta: labels,
-      });
-      closeModal();
-      $('#link').value = '';
-      toast('Saved. Downloading now.');
-      watchQueue();
-    } catch (err) {
-      toast(err.message, 'bad');
-    }
-  };
-  modal.replaceChildren(
-    h(
-      'div',
-      { class: 'sheet narrow' },
-      h(
-        'div',
-        { class: 'side' },
-        h('h2', { text: media.username ? `@${media.username}` : media.site }),
-        h('div', { class: 'facts', text: [media.site, items.length > 1 ? `${items.length} items` : clock(items[0]?.duration), Object.keys(saved || {}).length ? 'already saved' : ''].filter(Boolean).join(' · ') }),
-        media.caption ? h('div', { class: 'facts', text: media.caption.replace(/\s+/g, ' ').slice(0, 220) }) : null,
-        many ? picksHead : null,
-        many ? picks : null,
-        form.el,
-        h('div', { class: 'buttons row wrap' }, h('button', { class: 'btn primary', text: 'Download', onclick: download }), h('button', { class: 'btn ghost', text: 'Cancel', onclick: closeModal })),
-      ),
-    ),
-  );
-  useFormKeys(form, download);
-  modal.hidden = false;
-}
-
-// ---------------------------------------------------------------- paste a link
-$('#paste').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const url = $('#link').value.trim();
-  const msg = $('#paste-msg');
-  if (!url) return;
-  msg.className = 'muted small';
-  msg.textContent = 'Looking for the video. It can take a few seconds.';
-  try {
-    const found = await api('POST', '/api/resolve', { url });
-    msg.textContent = '';
-    if (!found.media) throw new Error('No video was found at that link.');
-    openFound(found);
-  } catch (err) {
-    msg.className = 'small bad';
-    msg.textContent = err.message;
-  }
-});
-
-// ---------------------------------------------------------------- downloads in progress
-let watching = false;
-let lastDone = 0;
-async function watchQueue() {
-  if (watching) return;
-  watching = true;
-  try {
-    for (;;) {
-      const { jobs } = await api('GET', '/api/queue');
-      const active = jobs.filter((j) => j.state === 'waiting' || j.state === 'downloading').length;
-      const failed = jobs.filter((j) => j.state === 'failed');
-      const done = jobs.filter((j) => j.state === 'done').length;
-      $('#queue').textContent = [active ? `Downloading ${active}` : '', failed.length ? `${failed.length} failed: ${failed.at(-1).error}` : ''].filter(Boolean).join(' · ');
-      if (done !== lastDone) {
-        lastDone = done;
-        await load();
-      }
-      if (!active) break;
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-  } finally {
-    watching = false;
-  }
-}
-
 for (const [id, key, num] of [['#f-cat', 'cat'], ['#f-tag', 'tag'], ['#f-min', 'min', true], ['#f-mark', 'mark'], ['#f-sort', 'sort']]) {
   $(id).addEventListener('change', (e) => ((S.f[key] = num ? Number(e.target.value) || 0 : e.target.value), drawGrid()));
 }
@@ -783,7 +762,6 @@ $('#f-q').addEventListener('input', (e) => ((S.f.q = e.target.value), drawGrid()
 
 load()
   .then(() => {
-    watchQueue();
     setInterval(poll, 4000);
     poll();
   })

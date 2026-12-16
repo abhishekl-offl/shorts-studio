@@ -1,15 +1,12 @@
 /* Clip library page. Colours and basic controls come from /shared/ui.css. */
 main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
-#paste { padding: 12px; }
-#paste label { white-space: nowrap; }
-#paste-msg { min-height: 18px; margin: 6px 2px 12px; }
-#paste-msg.bad { color: var(--bad); }
 
 #filters { margin-bottom: 14px; }
 #filters .input { width: auto; }
 #filters #f-q { flex: 1; min-width: 200px; }
 
 #needs { padding: 10px 12px; margin-bottom: 12px; border-color: var(--warn); }
+#needs[hidden] { display: none; } /* its "row" class would otherwise keep it on screen */
 #needs-text { color: var(--warn); font-weight: 600; }
 #tools { margin-bottom: 12px; }
 #tools .btn.on { border-color: var(--accent); color: var(--accent); }
@@ -22,7 +19,14 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
 .clip .pic { position: relative; aspect-ratio: 9 / 14; background: #000; }
 .clip .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .clip .pic .badge { position: absolute; background: rgba(0, 0, 0, 0.72); border-color: transparent; color: #fff; }
-.clip .pic .score { left: 6px; top: 6px; color: var(--warn); font-weight: 700; }
+.clip .pic .tl { position: absolute; left: 6px; top: 6px; display: flex; gap: 4px; max-width: calc(100% - 42px); }
+.clip .pic .tl .badge { position: static; }
+.clip .pic .score { color: var(--warn); font-weight: 700; }
+.clip .pic .ai-badge { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip .pic .ai-badge.ai { background: var(--accent2); color: #fff; font-weight: 700; }
+.clip .pic .ai-badge.real { color: var(--good); }
+.clip .pic .ai-badge.maybe { color: var(--warn); }
+.clip .pic .ai-badge.unchecked { color: var(--muted); }
 .clip .pic .len { right: 6px; bottom: 6px; }
 .clip .pic .mark { left: 6px; bottom: 6px; max-width: calc(100% - 52px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .clip .pic .mark.none { color: var(--good); }
@@ -36,6 +40,13 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
 .clip .meta { padding: 8px 9px 9px; }
 .clip .cat { font-weight: 650; }
 .clip .who, .clip .tags { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip .used { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.clip .used .u { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 1px 6px 1px 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); font-size: 11px; line-height: 16px; }
+.clip .used .u img { flex: none; width: 16px; height: 16px; padding: 1px; border-radius: 50%; background: #fff; object-fit: contain; }
+/* each mark on the colour it was drawn for: Oops Diary's dark figure on white, Unreal's thin cyan and pink lines on dark */
+.clip .used .u img.unreal { background: #000; box-shadow: 0 0 0 1px #3a3a50; }
+.clip .used .u .t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip .used .none { font-size: 11px; color: var(--muted); }
 .clip .idrow { display: flex; gap: 6px; align-items: center; margin-top: 5px; min-width: 0; }
 .clip .idrow code, .sheet code { font: 11px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy { flex: none; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel2); color: var(--muted); cursor: pointer; font: inherit; font-size: 11px; }
@@ -43,7 +54,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
 
 #pickbar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 18px; background: var(--panel); border-top: 1px solid var(--accent); box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5); z-index: 40; }
 #pickbar[hidden] { display: none; }
-body.with-pickbar main { padding-bottom: 90px; }
+body.with-pickbar main { padding-bottom: 130px; } /* room for the bar on two lines */
 .order { display: flex; flex-direction: column; gap: 6px; }
 .orow { display: flex; gap: 8px; align-items: center; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
 .orow .n { min-width: 22px; text-align: center; font-weight: 800; color: var(--accent); }
@@ -57,6 +68,11 @@ body.with-pickbar main { padding-bottom: 90px; }
 .marktext.found { color: var(--bad); }
 .marktext.unsure { color: var(--warn); }
 .marktext.checking, .marktext.unchecked { color: var(--muted); }
+.aitext { font-size: 13px; margin-bottom: 6px; }
+.aitext.ai { color: var(--accent2); }
+.aitext.real { color: var(--good); }
+.aitext.maybe { color: var(--warn); }
+.aitext.unchecked { color: var(--muted); }
 .gone-box { padding: 24px; border: 1px dashed var(--bad); border-radius: var(--radius); color: var(--bad); }
 .sheet .hint { margin-top: 10px; font-size: 11px; color: var(--muted); }
 .cats .chip kbd { margin-right: 2px; }
@@ -87,14 +103,3 @@ label.field input { margin-top: 4px; }
 .tagbox .tag button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0; font-size: 14px; line-height: 1; }
 .sugg { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; min-height: 24px; }
 .sugg button { padding: 2px 8px; border: 1px dashed var(--line); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; }
-
-.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
-.pick { position: relative; aspect-ratio: 3 / 4; border: 2px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #000; cursor: pointer; padding: 0; }
-.pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.pick.on { border-color: var(--accent); }
-.pick.photo { opacity: 0.5; }
-.pick.photo.on { opacity: 1; }
-.pick span { position: absolute; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 11px; padding: 1px 5px; border-radius: 4px; }
-.pick .n { left: 4px; top: 4px; }
-.pick .d { right: 4px; bottom: 4px; }
-.pick .sv { left: 4px; bottom: 4px; background: var(--good); color: #002a12; font-weight: 700; }

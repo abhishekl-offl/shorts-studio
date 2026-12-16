@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clip library</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/shared/ui.css">
 <link rel="stylesheet" href="/library/library.css">
 </head>
@@ -15,17 +16,8 @@
     <a class="on" href="/library/">Clip library</a>
     <a href="/editor/">Editor</a>
   </nav>
-  <span class="spacer"></span>
-  <span id="queue" class="muted small"></span>
 </header>
 <main>
-  <form id="paste" class="card row">
-    <label for="link" class="muted">Paste a link</label>
-    <input id="link" class="input" type="url" placeholder="Instagram, TikTok, YouTube Shorts or any video page" autocomplete="off">
-    <button class="btn primary" type="submit">Find clip</button>
-  </form>
-  <p id="paste-msg" class="muted small"></p>
-
   <div id="needs" class="card banner row wrap" hidden>
     <span id="needs-text"></span>
     <span class="spacer"></span>
@@ -33,7 +25,7 @@
   </div>
 
   <div id="tools" class="row wrap">
-    <button id="select" class="btn" type="button" title="Tick clips in the order you want them, then make a reel from them">Select clips to make a reel</button>
+    <button id="select" class="btn" type="button" title="Pick several clips, then copy their ids for Claude or make a reel from them">Select clips</button>
     <button id="open-folder" class="btn" type="button" title="Open the folder that holds the clip files. Drop a video in there and it shows up here.">Open the clip folder</button>
     <span id="checks" class="muted small"></span>
   </div>
@@ -49,7 +41,7 @@
       <option value="unsure">Maybe a watermark</option>
       <option value="unchecked">Not checked yet</option>
     </select>
-    <input id="f-q" class="input" type="search" placeholder="Search id, account, tags, caption, note" aria-label="Search">
+    <input id="f-q" class="input" type="search" placeholder="Search file names, notes and tags" aria-label="Search">
     <select id="f-sort" class="input" aria-label="Order">
       <option value="new">Newest first</option>
       <option value="score">Highest score first</option>
@@ -65,7 +57,8 @@
 <div id="pickbar" class="row wrap" hidden>
   <span id="pick-text"></span>
   <span class="spacer"></span>
-  <button id="pick-make" class="btn primary" type="button">Make a reel</button>
+  <button id="pick-copy" class="btn primary" type="button" title="Copy the picked clip ids, in order, to paste into the chat with Claude">Copy ids</button>
+  <button id="pick-make" class="btn" type="button">Make a reel</button>
   <button id="pick-clear" class="btn" type="button">Clear</button>
   <button id="pick-done" class="btn ghost" type="button">Stop selecting</button>
 </div>
