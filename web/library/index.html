@@ -32,7 +32,14 @@
 
   <div id="filters" class="row wrap">
     <select id="f-cat" class="input" aria-label="Category"></select>
-    <select id="f-tag" class="input" aria-label="Tag"></select>
+    <div id="f-tags" class="tagpick">
+      <div class="tagbox"><input id="f-tag" type="text" placeholder="Search tags" autocomplete="off" spellcheck="false" role="combobox" aria-label="Tags" aria-autocomplete="list" aria-expanded="false" aria-controls="f-taglist"></div>
+      <div id="f-taglist" class="taglist" role="listbox" aria-label="Matching tags" hidden></div>
+    </div>
+    <select id="f-tagmode" class="input" aria-label="How several tags count" hidden>
+      <option value="all">Has every tag</option>
+      <option value="any">Has any of the tags</option>
+    </select>
     <select id="f-min" class="input" aria-label="Lowest score"></select>
     <select id="f-mark" class="input" aria-label="Watermark">
       <option value="">Any watermark state</option>

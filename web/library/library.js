@@ -1,6 +1,7 @@
 // Clip library page: browse the clips, change their labels, give details to new ones, see which clips carry someone
 // else's watermark, which are made with AI and which videos already use them, and pick clips to copy their ids for
 // Claude or to start a reel.
+import { hasTags, searchTags } from './tagsearch.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -31,7 +32,7 @@ const tidyTag = (t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ' ').
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fileName = (rel) => String(rel || '').split('/').pop();
 
-const S = { clips: [], cats: [], scoreMax: 10, tags: [], projects: null, usedBy: new Map(), selecting: false, picked: [], f: { cat: '', tag: '', min: 0, mark: '', q: '', sort: 'new' } };
+const S = { clips: [], cats: [], scoreMax: 10, tags: [], projects: null, usedBy: new Map(), selecting: false, picked: [], f: { cat: '', tags: [], tagMode: 'all', min: 0, mark: '', q: '', sort: 'new' } };
 const catName = (id) => S.cats.find((c) => c.id === id)?.name || 'No category';
 const byId = (id) => S.clips.find((c) => c.id === id);
 
@@ -233,11 +234,11 @@ addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- filters and grid
 function shown() {
-  const { cat, tag, min, mark, q, sort } = S.f;
+  const { cat, tags, tagMode, min, mark, q, sort } = S.f;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = S.clips.filter((c) => {
     if (cat && c.category !== cat) return false;
-    if (tag && !(c.tags || []).includes(tag)) return false;
+    if (!hasTags(c.tags, tags, tagMode)) return false;
     if (min && (c.score || 0) < min) return false;
     if (mark && markGroup(c) !== mark) return false;
     if (!words.length) return true;
@@ -259,7 +260,7 @@ function drawFilters() {
     sel.value = [...sel.options].some((o) => o.value === String(value)) ? String(value) : '';
   };
   fill($('#f-cat'), [['', `All categories (${S.clips.length})`], ...S.cats.map((c) => [c.id, `${c.name} (${count((x) => x.category === c.id)})`])], S.f.cat);
-  fill($('#f-tag'), [['', 'All tags'], ...S.tags.map((t) => [t.tag, `${t.tag} (${t.count})`])], S.f.tag);
+  drawTagFilter();
   fill($('#f-min'), [['', 'Any score'], ...Array.from({ length: S.scoreMax - 1 }, (_, i) => S.scoreMax - i).map((n) => [String(n), n === S.scoreMax ? `${n} only` : `${n} and up`])], S.f.min || '');
   fill(
     $('#f-mark'),
@@ -273,6 +274,71 @@ function drawFilters() {
     S.f.mark,
   );
 }
+
+// ---------------------------------------------------------------- the tag filter: type to search the tags, pick several
+const tagInput = $('#f-tag');
+const tagList = $('#f-taglist');
+let tagAt = -1; // the row of the open list that Enter picks, -1 for none
+
+function setTags(tags) {
+  S.f.tags = tags;
+  drawTagFilter();
+  drawGrid();
+}
+
+function drawTagFilter() {
+  for (const chip of document.querySelectorAll('#f-tags .tag')) chip.remove();
+  for (const t of S.f.tags) tagInput.before(h('span', { class: 'tag' }, t, h('button', { type: 'button', text: '×', title: `Remove ${t}`, onclick: () => setTags(S.f.tags.filter((x) => x !== t)) })));
+  tagInput.placeholder = S.f.tags.length ? 'Add another tag' : 'Search tags';
+  $('#f-tagmode').hidden = S.f.tags.length < 2;
+  if (!tagList.hidden) openTagList();
+}
+
+function openTagList() {
+  const found = searchTags(S.tags, tagInput.value, S.f.tags);
+  tagAt = Math.min(tagAt, found.length - 1);
+  tagList.replaceChildren(
+    ...found.map((t, i) =>
+      // on mouse down, not click, so the box keeps the cursor and the next tag can be typed at once
+      h('div', { class: `opt${i === tagAt ? ' on' : ''}`, id: `f-tag-${i}`, role: 'option', 'aria-selected': String(i === tagAt), onmousedown: (e) => (e.preventDefault(), pickTag(t.tag)) }, h('span', { text: t.tag }), h('span', { class: 'n', text: String(t.count) })),
+    ),
+  );
+  if (!found.length) tagList.append(h('div', { class: 'none', text: tagInput.value.trim() ? 'No tag matches that.' : 'No tags to pick.' }));
+  tagList.hidden = false;
+  tagInput.setAttribute('aria-expanded', 'true');
+  tagInput.setAttribute('aria-activedescendant', tagAt < 0 ? '' : `f-tag-${tagAt}`);
+  tagList.children[tagAt]?.scrollIntoView({ block: 'nearest' });
+  return found;
+}
+
+function pickTag(tag) {
+  tagInput.value = '';
+  tagAt = -1;
+  setTags([...S.f.tags, tag]);
+}
+
+tagInput.addEventListener('focus', openTagList);
+tagInput.addEventListener('input', () => {
+  tagAt = tagInput.value.trim() ? 0 : -1; // Enter picks the best match once something is typed
+  openTagList();
+});
+tagInput.addEventListener('blur', () => {
+  tagInput.value = ''; // only picked tags filter, so nothing half typed stays behind
+  tagAt = -1;
+  tagList.hidden = true;
+  tagInput.setAttribute('aria-expanded', 'false');
+});
+tagInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    tagAt = Math.max(0, tagAt + (e.key === 'ArrowDown' ? 1 : -1));
+    openTagList();
+  } else if (e.key === 'Enter') {
+    const t = openTagList()[tagAt];
+    if (t) pickTag(t.tag);
+  } else if (e.key === 'Backspace' && !tagInput.value && S.f.tags.length) setTags(S.f.tags.slice(0, -1));
+  else if (e.key === 'Escape') tagInput.blur();
+});
 
 function card(c) {
   const mark = markLabel(c);
@@ -755,7 +821,7 @@ $('#open-folder').addEventListener('click', async () => {
   }
 });
 
-for (const [id, key, num] of [['#f-cat', 'cat'], ['#f-tag', 'tag'], ['#f-min', 'min', true], ['#f-mark', 'mark'], ['#f-sort', 'sort']]) {
+for (const [id, key, num] of [['#f-cat', 'cat'], ['#f-tagmode', 'tagMode'], ['#f-min', 'min', true], ['#f-mark', 'mark'], ['#f-sort', 'sort']]) {
   $(id).addEventListener('change', (e) => ((S.f[key] = num ? Number(e.target.value) || 0 : e.target.value), drawGrid()));
 }
 $('#f-q').addEventListener('input', (e) => ((S.f.q = e.target.value), drawGrid()));

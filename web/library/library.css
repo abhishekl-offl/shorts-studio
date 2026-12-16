@@ -4,6 +4,13 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
 #filters { margin-bottom: 14px; }
 #filters .input { width: auto; }
 #filters #f-q { flex: 1; min-width: 200px; }
+/* the tag filter: the picked tags and the search box in one, the matching tags in a list under it */
+.tagpick { position: relative; flex: 1; min-width: 220px; }
+.taglist { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 320px; overflow: auto; padding: 4px; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.taglist .opt { display: flex; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.taglist .opt.on, .taglist .opt:hover { background: var(--panel2); color: var(--accent); }
+.taglist .n { color: var(--muted); }
+.taglist .none { padding: 5px 8px; color: var(--muted); }
 
 #needs { padding: 10px 12px; margin-bottom: 12px; border-color: var(--warn); }
 #needs[hidden] { display: none; } /* its "row" class would otherwise keep it on screen */
