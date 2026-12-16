@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local tools for collecting clips and editing Shorts: a clip collector that works while you browse, and a timeline editor that learns sound choices.",
+  "description": "A local video editor for YouTube Shorts: a clip library, a timeline editor that records your edits, export with headless Chrome and ffmpeg, and automatic checks on the finished video.",
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test"

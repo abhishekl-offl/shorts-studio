@@ -1,12 +1,16 @@
-# Never commit: the browser profile (holds site logins), caches, logs
-local/
+# Caches, logs and the built text reader
+/local/
+
+# Your own media and what the app learns from your edits
+/libraries/
+/data/taste/
 
 # Work files and renders
-projects/
-exports/
+/projects/
+/exports/
 
 # Machine-specific overrides
-config.json
+/config.json
 
 node_modules/
 .DS_Store

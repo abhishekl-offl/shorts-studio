@@ -7,7 +7,7 @@ if ! command -v node >/dev/null 2>&1; then
   [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
 fi
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js was not found on this Mac. Ask Claude to set it up."
+  echo "Node.js was not found on this Mac. Install Node 22 or later (nodejs.org), then try again."
   read -r "?Press Return to close."
   exit 1
 fi
