@@ -1,93 +1,174 @@
 # Shorts Studio
 
-Two tools for making Shorts, running on this Mac only:
+Shorts Studio is a local video editor for YouTube Shorts, built around an AI agent. The agent (Claude Code, working in this repository) makes a first cut as a JSON project file. A person then edits that cut on a timeline in the browser and exports an MP4. The edits are recorded, and they shape later first cuts.
 
-1. **Clip collector.** Browse Instagram (or any site) as usual. When you see a clip you want, press **S**, pick a category, add tags, give a score, press **Enter**. The clip is downloaded and filed.
-2. **Reel editor.** Claude builds the first cut of a reel. You change anything on a timeline, swap sounds, and export. What you change is remembered, so the next first cut is closer to your taste.
+It is mostly plain JavaScript: a small Node server, browser pages made of ES modules, and a render pipeline on headless Chrome and ffmpeg. There are no npm dependencies and there is no build step.
 
-## Start
-Double-click **Start Shorts Studio.command**. It runs quietly in the background (no window to keep open) and opens as a tab in your Chrome. After that, open http://127.0.0.1:4777/ in any Chrome window you like.
+The app itself never calls an AI service. The agent works on it from outside, through the project files, `cli.js` and the scripts in `tools/`.
 
-To stop it, double-click **Stop Shorts Studio.command** (or just restart the Mac).
+## What is worth looking at
 
-## How to make a video
-1. **Collect clips**: on a clip you like, press **S**, pick a category and a score, press **Enter**.
-2. **Pick clips**: in the **Clip library** press **Select clips**, tick them in the order you want, then **Make a reel** (name, channel, format).
-3. **Ask Claude** in the chat to build the first cut (the library gives you the exact words to copy). You can also just tell Claude the clip names.
-4. **Edit**: open the reel in the **Editor**, change anything, then **Export**. Press **Check it** to look for problems before posting.
+- **The preview and the export share their drawing code.** Titles, rank lists, captions, arrows and the channel mark are drawn by one function, `drawOverlays()` in `web/editor/overlays.js`. The editor calls it on a canvas. The export calls it in a hidden Chrome, so the words in the MP4 match the words in the editor.
+- **Each tool does one job in the export.** Chrome draws the text layer and posts it as PNG frames. ffmpeg frames, joins and mixes everything, and encodes. See "How an export works" below.
+- **The timeline rules are pure functions.** `web/editor/model.js` uses no DOM and no Node APIs. The page, the server and the tests all import the same file.
+- **Swap lists rank sounds by words and score.** Click a sound on the timeline and the editor lists what could replace it. The order comes from the words in each sound's tags (rare words weigh more), then a hand-given score and past choices. See `web/editor/rank.js`.
+- **Edits are recorded.** Swaps, cuts, levels, moves and deletes are appended to a log, and an undo takes its own entries back. The summary is plain counting (how often a sound was picked, replaced or kept, and at what level). See "What the edits change" below.
+- **Videos are checked before posting.** One ffmpeg pass looks for black picture, silence, still pictures and loudness problems. Other checks look for other creators' watermarks and for words hidden under YouTube's buttons.
 
-## Collect clips
-Use the clip saver, a small add-on for Chrome in the `extension` folder, in the Chrome you already use. The home page's **Open Instagram Reels**, **Open TikTok**, **Open YouTube Shorts** and **Open Reddit fails** buttons open those sites as new tabs in that same window.
+## Requirements
 
-**In your own Chrome (no extra window).** Add the clip saver once: paste `chrome://extensions` into the address bar, turn on **Developer mode** (top right), press **Load unpacked**, choose the `extension` folder inside this folder. Then browse as you always do. On Instagram, TikTok, YouTube, X, Facebook and Reddit press **S** on a clip; on any other site press the clip saver button in the toolbar. Your main Instagram account is your outreach account, so a spare account is still the safest choice.
+- macOS
+- Node 22 or later
+- Google Chrome in `/Applications`
+- `ffmpeg` and `ffprobe` on the PATH (for example `brew install ffmpeg`), built with libx264. See-through reaction clips also need libvpx, and `tools/review_short.js` needs the `drawtext` filter.
+- The Xcode command line tools (`xcode-select --install`). The watermark check reads words in frames with a small Swift program, which is compiled the first time it is needed. Without it, clips stay unchecked and the video check cannot finish. Editing and exporting still work.
+- Optional: `python3` with numpy, only for the "Follow this person" button on arrows.
 
-In the panel:
-- **Category**: click one, or press its letter.
-- **Score**: click 1 to 10, or press a digit (0 means 10).
-- **Tags**: press `/`, type a word, press Enter. Past tags are suggested; Tab takes the suggestion.
-- A post with several videos shows each one. Tick the ones you want.
-- Press **Enter** or **Download**.
+## Run it
 
-The clip lands in `clip_library/media` next to this folder, with its category, tags, score, the account name and the link.
+```
+node server/index.js
+```
 
-How it stays safe for your account: nothing controls your Chrome. The clip saver only reads what Instagram already sent to the page you are looking at, then Shorts Studio downloads that one video file. It never clicks, scrolls, opens pages or asks Instagram for anything by itself.
+Then open http://127.0.0.1:4777/. `npm start` does the same. You can also double-click `Start Shorts Studio.command`, which runs the server in the background, and `Stop Shorts Studio.command`, which stops it.
 
-After an update of the clip saver, press its reload arrow once on `chrome://extensions` (the home page tells you when). If you move or rename the `shorts-studio` folder, add it again (Chrome remembers the old place).
+A fresh copy needs no settings. To change the port, set `PORT`, and give `cli.js` and the tools the same `PORT`, because they talk to the server. Setting `"port"` in `config.json` covers both. The two double-click files always use port 4777. To change a tool path or a library folder, add a `config.json` next to `package.json` (git ignores it). The keys are listed in `server/lib/config.js`:
 
-### The clip library
-- **Open the clip folder** shows the videos in Finder. A video you drop into that folder appears in the library and asks for its details (**Add details**). A video you edit and save under the same name is updated in the library, keeping its details.
-- Every clip shows a **watermark label**: "No watermark", "Watermark: <what was found>" or "Not checked". Shorts Studio checks every clip for another creator's name or logo. You can answer Yes or No yourself; your answer always wins.
-- Every clip shows its **id** with a copy button, so you can paste clip names into the chat.
-- Filter by category, tag, score or watermark, play a clip, change its details, or move it to the trash folder. **Paste a link** takes clips you find elsewhere.
+```json
+{ "ffmpeg": "/opt/ffmpeg/bin/ffmpeg", "ffprobe": "/opt/ffmpeg/bin/ffprobe" }
+```
 
-### Categories
-Each clip gets one category: the first that fits, reading from the top. There are 19 (the limit is 20). To rename or change them, edit `data/categories.json` or ask Claude.
+## Quick try
 
-Baby & kid, Dog, Cat, Other animal, Cartoon & game, Couple, Family & friends, Sport, Prank & scare, Karma, Crash, Fall, Fail, Close call, Stunt & skill, Win, Destruction, Weird, Other.
+You do not need any footage. Start the server, then run this in a second terminal, in the repository folder. It makes two test clips in the clip folder:
 
-## Edit a reel
-Give Claude the clips and say what the video is. Claude builds the first cut and gives you a link. On that page:
+```
+mkdir -p libraries/clips/media
+ffmpeg -nostdin -f lavfi -i testsrc2=size=1080x1920:rate=30:duration=6 -f lavfi -i sine=frequency=440:duration=6 -pix_fmt yuv420p -c:a aac libraries/clips/media/test_one.mp4
+ffmpeg -nostdin -f lavfi -i testsrc2=size=1080x1920:rate=30:duration=6 -f lavfi -i sine=frequency=660:duration=6 -pix_fmt yuv420p -c:a aac libraries/clips/media/test_two.mp4
+```
 
-- **Play**: Space. Left and right arrows step one frame.
-- **Make something shorter or longer**: drag its left or right edge. This works for clips, held frames, text screens, text, voice lines, music and sound effects.
-- **Move something**: drag it. Drag a clip past another clip to change the order.
-- **Change words**: click the text (or a voice line, for the diary page words) and type on the right.
-- **Loudness**: click a clip, a voice line, music or a sound, then Quieter, Louder or the slider.
-- **Swap a sound**: click it. The list on the right shows what could replace it, best match first. ▶ plays a sound alone. **Try** plays it inside the reel. **Use** swaps it in.
-- **Use only part of a sound**: drag the two edges on the sound's waveform on the right. Tick **Always use this cut for this sound** and that sound is cut the same way every time from then on.
-- **Keep sounds with clips** (on by default): when a clip gets shorter, longer, moves or is deleted, its sounds and words go with it.
-- **Undo**: Cmd Z. Everything saves by itself.
-- **Reactions** (meme clips and meme pictures from your reaction library): click one on the timeline. On the right you see why it was chosen, switches for **Over the clip** or **After the clip** (full screen) and **Sound on** or **Sound off**, its place and size (or drag it on the picture; the round handle resizes), its start and length, and the sound that goes with it. The list beside it ranks what could replace it, best match first, with a still, the length and badges (sound, green screen, picture). **Try** plays it in the reel and goes back; **Use** keeps the time, place and size. A picture brings a matching sound with it when one fits your tags; when none fits, the panel says so and you can pick one. To add one, open the **Reactions** tab of the library list.
-- **Arrows**: **Add arrow**, drag its round handle onto the person, then **Follow this person**: the arrow moves with them. Drag the tip at any moment to correct it; the pink handle turns it.
-- **Your channel mark**: each reel shows its channel's logo and name (Unreal Shorts or Oops Diary).
-- **Ranking**: click nothing (or the empty timeline) to see the **Ranking** settings: the title at the top, **List that fills in** or **One big number**, and **Count down** or **Count up**. Click a clip to give it its label for the list. In any title or text, words in `*stars*` turn cyan and words in `_underscores_` turn pink, for example `Worst *kitchen fails*, ranked`.
-- **Export**: the button at the top right, or tell Claude. The MP4 goes to `exports/`. **Check it** then looks for black picture, gaps with no sound, a picture that stands still too long, loudness, another creator's mark, and words under YouTube's buttons. **Review** shows Claude's judgment of how well the Short should hold viewers, with the fixes it would make first.
+After a few seconds both clips appear in the clip library at http://127.0.0.1:4777/library/. A new file has to stay the same size for two seconds before it counts, so a clip that is still being copied is left alone. If no clip appears, read what the server printed (`local/server.log` when you used the double-click file): it says so when ffmpeg is missing. Then start a project and make it a ranking:
 
-### How a Short is laid out
-The frame is 1080 x 1920. YouTube covers the top 240 px (its icons and the phone's camera), the bottom 400 px (title, channel and description) and a column on the right from 880 px across and 720 px down (like, comment and share). Nothing of ours goes there, and text stays 96 px in from the left edge (tall iPhones cut the edges).
+```
+node cli.js new first_try --name "First try" test_one test_two
+node cli.js ranking first_try --title "Test clips, *ranked*"
+```
 
-- **Ranking reels (Unreal Shorts TV)**: a dark band at the top (0 to 430 px) holds the title (Raleway Bold, white, one or two lines, smaller if it is long) and, under it, the channel mark. The clip fills everything below the band. The numbers run down the left (1 at the top, in yellow, cyan and pink for 1, 2 and 3), each label appears when its clip starts, so the list fills from the bottom, and past labels dim. During a full-screen punchline the list steps aside.
-- **Diary reels (Oops Diary)**: the clip fills the whole frame; the mark sits top left, the diary page near the bottom.
-- **Clips much wider than the space** (more than about a tenth would be cut off at the sides) are shown whole over a blurred copy of themselves, never with black bars. A clip where the watermark check found, or may have found, another creator's mark is always shown whole, so nothing of the mark is cut off. **Fill the frame** or **Show the whole picture** on a clip changes it.
-- **The arrow** is a red block arrow with a black edge. It fades in, pulses gently and points at the person; **Follow this person** moves it with them.
-- **Reactions** over a clip sit in a corner box clear of the buttons; after a clip they fill the clip area over a blurred copy.
-- **Our own mark** sits where it is always visible but never over the action or under YouTube's buttons.
+The numbers 1, 2, 3, 6, 4 on the left are the default list, and they are out of order on purpose. The rows fill from the bottom up as the clips play, so two clips fill the rows 4 and 6. For a plain countdown, add `--count down` to the second command.
 
-### What it learns
-Most of what you change is written to `data/taste/`: sound and reaction swaps, cuts, loudness changes, moves and deletes, over or after, sound on or off, clip trims, clip order and changes to words. Muted sounds, and the sounds and reactions that leave with a clip you delete, are noted when you export but do not move anything up or down the lists. Deleting voice lines or text is not recorded. Sounds you swap in for a kind of moment move up the list for that kind of moment, sounds you swap out move down, and Claude reads all of it before building the next first cut.
+Open http://127.0.0.1:4777/editor/?p=first_try and change something. Space plays, dragging an edge trims, and Cmd Z undoes. Then export it and check the result:
 
-## Where things are
-| Thing | Place |
+```
+node cli.js export first_try --check
+node tools/check_video.js --project first_try
+```
+
+The video lands in `exports/`. With the two test tones the check reports nothing that must be fixed and one warning, that the sound is quiet.
+
+You can do the same in the browser. In the clip library, press "Select clips", pick both clips and press "Make a reel". The last window expects an agent to build the first cut, so close it and open the reel from the Editor page. There, press "Make this a ranking", then "Export" and "Check it".
+
+## Tests
+
+```
+node --test
+```
+
+`npm test` does the same. The tests use Node's own test runner and need no clips, sounds or running server. Tests that need ffmpeg are skipped, with the reason, when it is missing. The suite does not cover a full export, because that needs Chrome and a running server. The quick try above does.
+
+## Folder layout
+
+| Path | What it holds |
 |---|---|
-| Saved clips | `../clip_library/` (`clips.json` is the list, `media/` the videos) |
-| Sounds, your scores and tags | `../sfx_library/` (changed only in its own Sound Library page) |
-| Reactions, your scores and tags | `../reaction_library/` (changed only in its own page) |
-| Layout and channel marks | `data/layout.json`, `data/channels.json` |
-| Saved cuts and judgments | `data/taste/` |
-| Projects | `projects/` |
-| Exported videos | `exports/` |
+| `server/index.js` | Starts the server and registers the three parts below |
+| `server/library/` | The clip library: records, folder sync, watermark checks on new clips |
+| `server/editor/` | Projects, export, the edit log, sounds, reactions, waveforms, arrow tracking |
+| `server/qc/` | The checks on a finished video, the watermark check, the text reader |
+| `server/lib/` | Settings, the HTTP layer, running ffmpeg, JSON files on disk |
+| `web/library/`, `web/editor/`, `web/shared/` | The pages and the stylesheet they share. `model.js`, `rank.js` and `overlays.js` are also used by the server |
+| `data/` | Clip categories, frame layout, channel names and logos. `data/taste/` (the edit log) is not committed |
+| `cli.js` | Commands for the agent: new project, ranking, baseline, export, AI-made labels |
+| `tools/` | Build a first cut from a plan, check a video, make frame sheets, take a picture of a page |
+| `test/` | Tests |
+| `libraries/`, `projects/`, `exports/`, `local/` | Your media, work files, renders and caches. Created when needed, never committed |
 
-## For developers
-Node 22 or later, no dependencies. `node server/index.js` starts it, `node --test` runs the tests, `node test/collector_live.js <mode>` runs the collector against a hidden test Chrome, `node tools/check_video.js <video.mp4> | --project <id>` checks a finished video. See `CLAUDE.md` for the design and the project file format.
+## How an export works
 
-The Raleway and Source Serif fonts in web/editor/fonts are under the SIL Open Font License.
+1. The server turns the project into one ffmpeg filter graph (`buildGraph` in `server/editor/export.js`). Each item on the video track is cropped or fitted to the clip area, and the items are joined frame by frame. Reactions over the picture come next. Every sound is trimmed, levelled, placed and mixed.
+2. The server starts a hidden Chrome on `web/editor/render.html`. That page draws the text layer for every frame with `drawOverlays()`. It posts each picture back as a transparent PNG. A run of identical frames is sent once, with a count.
+3. The server pipes those pictures into ffmpeg, which lays them over the video and writes H.264 and AAC.
+
+The clips themselves are placed by CSS in the preview and by ffmpeg in the export. Both take their crops from the same functions in `model.js`.
+
+A normal export also compares the final cut with the first cut and writes the difference to the edit log. `--check` makes a test render that records nothing.
+
+## What the edits change
+
+The log is `data/taste/judgments.jsonl`. `data/taste/learned.json` is a summary that is rebuilt from it, and `data/taste/sound_cuts.json` holds the parts of sounds the person chose to keep.
+
+- **Used by the code:** swap lists move sounds up or down by past choices, a sound starts at the level it usually ends up at, and a sound with a saved cut is always used with that cut.
+- **Used by the agent:** `CLAUDE.md` tells it to read the summary and the last export differences before it makes a first cut.
+
+## The project file
+
+A project is `projects/<id>/project.json`. It holds a frame size, a frame rate and a list of tracks: video, reactions, arrows, text, voice, music and sound effects. The video track has no gaps. Items on the other tracks have a free `start` time in seconds. A shortened example:
+
+```json
+{
+  "id": "first_try", "name": "First try", "format": "ranking", "channel": "unreal",
+  "width": 1080, "height": 1920, "fps": 30,
+  "ranking": { "title": "Test clips, *ranked*", "style": "list", "numbers": [1, 2, 3, 6, 4] },
+  "tracks": [
+    { "id": "video", "type": "video", "items": [
+      { "id": "v1", "type": "clip", "src": "clip:media/test_one.mp4", "in": 0, "out": 6, "start": 0 }
+    ] }
+  ]
+}
+```
+
+Media is named by a short prefix and never by a full path: `clip:` (clip library), `sfx:` (sounds), `rx:` (reactions) and `proj:` (files inside `projects/`). `baseline.json` beside the project is the first cut as it was handed over. The full format is in `CLAUDE.md`.
+
+## The library folders
+
+**Clips: `libraries/clips/`.** Drop video files into `media/`. The app writes `clips.json` (one record per file: category, tags, score, note, media facts, watermark result) and the pictures in `thumbs/`. Deleting a clip moves its files to `trash/`.
+
+**Sounds: `libraries/sfx/`.** Optional. The app only reads this folder. Put the audio files in `sounds/` and describe them in `sounds.json`:
+
+```json
+{
+  "sounds": [
+    { "file": "thud.wav", "name": "Thud", "kind": "sfx", "score": 80, "when": ["Crash", "Impact"], "seconds": 0.5 },
+    { "file": "soft_loop.wav", "name": "Soft loop", "kind": "music", "score": 60, "when": ["Default background music"], "seconds": 20 }
+  ]
+}
+```
+
+`when` is a list of free-text tags for the moments the sound is for. `score` is a number, and higher means better. The examples use 0 to 100, and the points that past choices add are sized for that. Entries without a file in `sounds/` are left out. Optional fields are `what`, `place`, `peak_db`, `risk` and `verdict`.
+
+**Reactions: `libraries/reactions/`.** Optional and read only, too. These are short clips and pictures to cut to, described in `reactions.json`, with file paths relative to that folder:
+
+```json
+{
+  "items": [
+    { "id": "surprised", "kind": "image", "name": "Surprised", "file": "media/surprised.png", "when": ["Crash", "Shock"], "score": 75, "place": "both", "width": 640, "height": 360 }
+  ]
+}
+```
+
+`kind` is `clip` or `image`, and a clip also needs `seconds`. `place` is `over` (in a box over the picture), `after` (full screen after the clip) or `both`. For clips, `audio` is `keep`, `mute` or `either`. `alpha_file` names a see-through VP9 WebM copy of a green-screen clip. Items without tags, or with `removed: true`, are left out.
+
+## Known limits
+
+- **macOS only.** The watermark check uses Apple's Vision framework, the captions use a font that comes with macOS, and the settings expect Chrome at its Mac path.
+- **One person, one editor tab.** There are no accounts and there is no merging. The last save of a project wins.
+- **No login.** The server listens on 127.0.0.1 only and refuses requests from other websites, but any program on the same Mac can reach it.
+- **Local files only.** The app does not download clips and does not upload videos.
+- **Two channels are built in.** `unreal` and `oops` are fixed in the code, with their names and logos in `data/channels.json`. The frame layouts in `data/layout.json` are made for their videos.
+- **Footage plays at normal speed.** A clip can be trimmed, framed and held on a frame, but not slowed down or sped up.
+- **The watermark check can miss marks.** It samples frames and reads words, so it also reports "maybe", and a person has the last word.
+
+## Notes
+
+Much of the code was written with Claude Code, and the commits say so.
+
+The Raleway and Source Serif fonts in `web/editor/fonts` are under the SIL Open Font License.
