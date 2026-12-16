@@ -1,6 +1,6 @@
-// The sound library as the editor sees it. The library itself (sfx_library/) is read only here: the owner's
-// scores and tags live there and only he changes them, through the Sound Library page. What this app learns
-// about sounds (saved cuts, what he swaps in and out) is kept in data/taste/ instead.
+// The sound library as the editor sees it. The library itself (libraries/sfx: sounds.json and sounds/) is read only
+// here: the scores and tags in sounds.json are written by a person, and this app never changes them. What it learns
+// about sounds (saved cuts, which ones are swapped in and out) is kept in data/taste/ instead.
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
@@ -10,10 +10,12 @@ import { leadOf, peaks } from './peaks.js';
 const cutsFile = () => path.join(cfg.dataDir, 'taste', 'sound_cuts.json');
 
 let cache = null; // {mtimeMs, data}
+const tagsOf = (s) => (Array.isArray(s.when) ? s.when : []); // sounds.json is written by hand
 
 /** {how_to_pick, sounds: [{file, name, what, kind, score, when, place, seconds, mean_db, peak_db, risk, verdict}]} */
 export function loadSounds() {
   const file = path.join(cfg.sfxLibrary, 'sounds.json');
+  if (!fs.existsSync(file)) return { how_to_pick: [], sounds: [] };
   const mtimeMs = fs.statSync(file).mtimeMs;
   if (cache && cache.mtimeMs === mtimeMs) return cache.data;
   const lib = readJson(file, { how_to_pick: [], sounds: [] });
@@ -24,9 +26,10 @@ export function loadSounds() {
       file: s.file,
       name: s.name || s.file,
       what: s.what || '',
-      kind: s.kind === 'music' ? 'music' : 'sfx',
+      // anything tagged background music is music, everything else a sound effect
+      kind: s.kind === 'music' || tagsOf(s).some((t) => /background\s*music/i.test(t)) ? 'music' : 'sfx',
       score: Number(s.score) || 0,
-      when: s.when || [],
+      when: tagsOf(s),
       place: s.place || '',
       seconds: Number(s.seconds) || 0,
       mean_db: scan[s.file]?.mean_db ?? null,
@@ -44,7 +47,7 @@ let warming = null;
 
 /**
  * Measure every sound's lead-in once (cached on disk by the waveform cache). Safe to call often. Music too: a track
- * that fades in would otherwise leave the first moments of a Short nearly silent (review of the kitchen demo v3).
+ * that fades in would otherwise leave the first moments of a Short nearly silent.
  */
 export function warmLeads() {
   warming ||= (async () => {

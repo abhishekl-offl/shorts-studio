@@ -1,13 +1,15 @@
-// Second review, export and watermark checks: a mark on one clip of a reel, a rank number that hid marks with the
+// Export and watermark checks: a mark on one clip of a reel, a rank number that hid marks with the
 // same digit, photos and very short clips, faint words across a moving picture, a logo over a still camera, camera
 // labels and number plates that are not sure marks, his own "No watermark" answer in the export check, and the
-// "under YouTube's buttons" check for arrows and for reactions whose sound is off. Then the fixes after that
-// review: a reaction's own words and art are the joke (only an @handle, an app name or a logo on a moving picture
+// "under YouTube's buttons" check for arrows and for reactions whose sound is off. Also:
+// a reaction's own words and art are the joke (only an @handle, an app name or a logo on a moving picture
 // count there), words that move with a person are not a mark, a reaction with no box is checked where the export
 // draws it, and our own mark is left out where the format puts it.
 // Throwaway folders only: the real clip library, reaction library, data and exports are never touched.
-// The tests on real video use ffmpeg and the text reader. Run with: node --test
+// The tests on real video need ffmpeg (with drawtext) and the Swift compiler that builds the text reader; without
+// them they are skipped. Run with: node --test
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,6 +54,12 @@ const times = Array.from({ length: N }, (_, i) => i);
 // ---------------------------------------------------------------- made-up video (ffmpeg draws the words)
 const FONT = '/System/Library/Fonts/Supplemental/Arial Bold.ttf';
 const noFont = !fs.existsSync(FONT) && 'needs the Arial Bold font that comes with macOS';
+const noFfmpeg = [cfg.ffmpeg, cfg.ffprobe].some((cmd) => spawnSync(cmd, ['-version']).error) && 'needs ffmpeg and ffprobe';
+// some builds of ffmpeg leave drawtext out; the app works without it, these tests do not
+const noDrawtext = !noFfmpeg && !/ drawtext /.test(spawnSync(cfg.ffmpeg, ['-hide_banner', '-filters']).stdout) && 'needs an ffmpeg with the drawtext filter';
+// asked this way because swiftc itself opens an install window when the tools are not there
+const noSwift = spawnSync('xcode-select', ['-p']).status !== 0 && 'needs the Xcode command line tools (the text reader is written in Swift)';
+const noVideo = noFfmpeg || noDrawtext || noFont || noSwift;
 const esc = (s) => s.replace(/:/g, '\\:').replace(/'/g, "\\'");
 // white with a thin black outline, as such marks are usually drawn
 const words = (t, x, y, size, extra = '') => `drawtext=fontfile='${FONT}':text='${esc(t)}':x=${x}:y=${y}:fontsize=${size}:fontcolor=white:borderw=2:bordercolor=black${extra}`;
@@ -210,7 +218,7 @@ test('over a still camera, a shape tucked into a corner that stands out is a may
   assert.equal(staticRegions(stillScene({ shape: side })).regions.length, 0);
 });
 
-test('a photo and a clip shorter than 0.6 s are read, every frame they have', { skip: noFont }, async () => {
+test('a photo and a clip shorter than 0.6 s are read, every frame they have', { skip: noVideo }, async () => {
   const marks = `${words('TikTok', 30, 850, 40)},${words('@daily.fails', 30, 895, 36)}`;
   const photo = await make(path.join(work, 'photo.jpg'), ['-f', 'lavfi', '-i', `testsrc2=s=540x960:r=1:d=1,${marks}`, '-frames:v', '1', '-q:v', '2']);
   const short = await make(path.join(work, 'short.mp4'), ['-f', 'lavfi', '-i', `${MOVING(0.5)},${marks},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
@@ -231,11 +239,11 @@ test('camera labels, number plates, shop signs and captions that mention an app 
   const kind = (t, box = [0.04, 0.03, 0.15, 0.02]) => kindOfText(groupTexts(frames(N, () => [word(t, box)]))[0]);
   for (const t of ['CAM01', '7ABC123', 'Pizza4U', 'LATER...']) assert.equal(kind(t), 'maybe', t);
   for (const t of ['Funniest reels of the week', 'When YouTube removes your video']) assert.equal(kind(t, [0.1, 0.12, 0.8, 0.03]), 'caption', t);
-  for (const t of ['TikTok', 'Made with CapCut', 'fail.daily', 'El_hovakimyan', '@someone']) assert.equal(kind(t), 'mark', t);
-  // a user name made of a word and a number, at the edge of the frame, is still a sure mark (the waterslides demo
-  // carries "Aurashorts67" at the bottom); the same letters in the middle of the picture are only a maybe
-  assert.equal(kind('Aurashorts67', [0.14, 0.93, 0.34, 0.025]), 'mark');
-  assert.equal(kind('Aurashorts67', [0.33, 0.45, 0.34, 0.025]), 'maybe');
+  for (const t of ['TikTok', 'Made with CapCut', 'fail.daily', 'El_montanan', '@someone']) assert.equal(kind(t), 'mark', t);
+  // a user name made of a word and a number, at the edge of the frame, is still a sure mark;
+  // the same letters in the middle of the picture are only a maybe
+  assert.equal(kind('Clipsdaily67', [0.14, 0.93, 0.34, 0.025]), 'mark');
+  assert.equal(kind('Clipsdaily67', [0.33, 0.45, 0.34, 0.025]), 'maybe');
 });
 
 test("his answer in the clip library is found by clip id or by file", () => {
@@ -255,11 +263,11 @@ test("his answer in the clip library is found by clip id or by file", () => {
   assert.equal(said({ clip_id: null, src: 'clip:media/no_by_him.mp4' }), true); // a cut written by hand has no clip_id
   assert.equal(said({ clip_id: 'no_by_check', src: 'clip:media/no_by_check.mp4' }), false); // only his own word counts
   assert.equal(said({ clip_id: 'yes_by_him', src: 'clip:media/yes_by_him.mp4' }), false);
-  assert.equal(said({ clip_id: null, src: 'yt:research/x.mp4' }), false);
+  assert.equal(said({ clip_id: null, src: 'proj:x/media/x.mp4' }), false);
   fs.rmSync(path.join(cfg.clipLibrary, 'clips.json'));
 });
 
-test('the export check finds a mark on one clip of five and on a reaction, and his "No watermark" answer turns only his clip into a note', { skip: noFont }, async () => {
+test('the export check finds a mark on one clip of five and on a reaction, and his "No watermark" answer turns only his clip into a note', { skip: noVideo }, async () => {
   // five 2 s clips; only the third (4 s to 6 s) carries another creator's mark: a fifth of the reel
   const mark = `${words('TikTok', 30, 850, 40, ":enable='between(t,4,6)'")},${words('@fails_2021', 30, 895, 36, ":enable='between(t,4,6)'")}`;
   const reel = await make(path.join(cfg.exportsDir, 'reel_20261128_120000.mp4'), ['-f', 'lavfi', '-i', `${MOVING(10)},${mark},format=yuv420p`, '-f', 'lavfi', '-i', 'sine=f=330:d=10:sample_rate=48000', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest']);
@@ -348,7 +356,7 @@ const reportLines = (rep) => [...rep.hard_fails.map((p) => `FIX ${p.message}`), 
 const SOUND = (secs) => ['-f', 'lavfi', '-i', `sine=f=330:d=${secs}:sample_rate=48000`];
 
 test("in a reaction's own file only an @handle or an app name is a mark: names, error popups and signs in the joke are not", () => {
-  // what the text reader finds in his reaction 117 (Windows error popups flood): the joke's own words
+  // what the text reader finds in a reaction that shows a flood of Windows error popups: the joke's own words
   const joke = () => [
     word('in_runDialog', [0.79, 0.87, 0.12, 0.025]),
     word('cx_Fi', [0.55, 0.95, 0.05, 0.02]),
@@ -391,10 +399,10 @@ test("in a reaction's own file a shape counts only on a picture that moves and o
     for (let y = 150; y < 153; y++) for (let x = 30; x < 60; x++) f[y * w + x] = 255; // a bright strip of the picture just above it
   };
   const scenes = {
-    avatar: rxScene({ person: { x0: 6, w: 24, y0: 20, y1: 120 }, shape: corner }), // like his 092: people moving about, a creator's avatar in the corner
-    card: rxScene({ shape: corner }), // like 233 and 235: a title card, nothing moves, art in its corner
-    cartoon: rxScene({ person: { x0: 10, w: 20, y0: 60, y1: 100 }, shape: corner }), // like 195: little moves, shoes in the corner
-    bar: rxScene({ moving: true, shape: barEdge }), // like 150: a moving picture over a black bar
+    avatar: rxScene({ person: { x0: 6, w: 24, y0: 20, y1: 120 }, shape: corner }), // people moving about, a creator's avatar in the corner
+    card: rxScene({ shape: corner }), // a title card, nothing moves, art in its corner
+    cartoon: rxScene({ person: { x0: 10, w: 20, y0: 60, y1: 100 }, shape: corner }), // little moves, shoes in the corner
+    bar: rxScene({ moving: true, shape: barEdge }), // a moving picture over a black bar
   };
   const v = {};
   for (const [name, g] of Object.entries(scenes)) {
@@ -408,11 +416,11 @@ test("in a reaction's own file a shape counts only on a picture that moves and o
   for (const name of ['card', 'cartoon', 'bar']) assert.equal(v[name].status, 'none', name);
 });
 
-test('a reaction whose own words are the joke adds nothing to the report (error popups, as in his reaction 117)', { skip: noFont }, async () => {
+test('a reaction whose own words are the joke adds nothing to the report (error popups)', { skip: noVideo }, async () => {
   const pop = (t, x, y, size) => `drawbox=x=${x - 8}:y=${y - 8}:w=${Math.round(t.length * size * 0.62) + 16}:h=${size + 16}:color=0xECE9D8:t=fill,drawtext=fontfile='${FONT}':text='${esc(t)}':x=${x}:y=${y}:fontsize=${size}:fontcolor=black`;
   fs.mkdirSync(path.join(cfg.reactionLibrary, 'clips'), { recursive: true });
-  const popups = await make(path.join(cfg.reactionLibrary, 'clips', 'p117.mp4'), ['-f', 'lavfi', '-i', `color=c=0x00FF00:s=960x540:r=30:d=3,${pop('cx_Freeze: Python error in main script', 40, 60, 22)},${pop('Error', 420, 250, 26)},${pop('Microsoft Windows', 360, 320, 20)},${pop('in_runDialog', 760, 470, 18)},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
-  fs.writeFileSync(path.join(cfg.reactionLibrary, 'reactions.json'), JSON.stringify({ items: [{ id: 'p117', name: 'Windows error popups flood', kind: 'clip', file: 'clips/p117.mp4', when: ['error'] }] }));
+  const popups = await make(path.join(cfg.reactionLibrary, 'clips', 'popups.mp4'), ['-f', 'lavfi', '-i', `color=c=0x00FF00:s=960x540:r=30:d=3,${pop('cx_Freeze: Python error in main script', 40, 60, 22)},${pop('Error', 420, 250, 26)},${pop('Microsoft Windows', 360, 320, 20)},${pop('in_runDialog', 760, 470, 18)},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
+  fs.writeFileSync(path.join(cfg.reactionLibrary, 'reactions.json'), JSON.stringify({ items: [{ id: 'popups', name: 'Windows error popups flood', kind: 'clip', file: 'clips/popups.mp4', when: ['error'] }] }));
   // read with a library clip's rules, "in_runDialog" in the popups looks like a user name
   assert.equal((await checkVideoForMarks(popups, { count: 8 })).status, 'found');
   const reel = await make(path.join(work, 'popups_reel.mp4'), ['-f', 'lavfi', '-i', `${MOVING(8)},format=yuv420p`, ...SOUND(8), '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest']);
@@ -427,7 +435,7 @@ test('a reaction whose own words are the joke adds nothing to the report (error 
         type: 'video',
         items: [
           { id: 'v1', type: 'clip', src: 'clip:media/c1.mp4', in: 0, out: 5, start: 0 },
-          { id: 'r1', type: 'reaction', reaction: 'p117', kind: 'clip', src: 'rx:clips/p117.mp4', in: 0, dur: 3, media_dur: 3, start: 5, place: 'after' },
+          { id: 'r1', type: 'reaction', reaction: 'popups', kind: 'clip', src: 'rx:clips/popups.mp4', in: 0, dur: 3, media_dur: 3, start: 5, place: 'after' },
         ],
       },
     ],
@@ -438,14 +446,14 @@ test('a reaction whose own words are the joke adds nothing to the report (error 
   assert.equal(rep.marks.items.filter((i) => i.reaction).length, 0, text);
 });
 
-test('small words that move with a person are not a mark; a faint handle that stays put across the middle still is (the apron in his clip ig_DcOh56CPwNU)', () => {
-  // where the text reader saw "Neemsi" on the cook's apron in 13 of 16 frames of that clip's 1.0 to 5.5 s (pixels of 720 x 1280)
+test('small words that move with a person are not a mark; a faint handle that stays put across the middle still is (a name on an apron)', () => {
+  // where the text reader sees a name on a cook's apron in 13 of 16 frames (pixels of 720 x 1280)
   const seen = { 1: [328, 578, 62, 24], 2: [336, 580, 54, 22], 3: [342, 580, 58, 18], 4: [348, 582, 60, 28], 5: [356, 588, 58, 22], 6: [362, 586, 60, 26], 7: [362, 584, 62, 22], 10: [364, 580, 60, 22], 11: [368, 582, 62, 24], 12: [381, 581, 61, 27], 13: [398, 586, 58, 22], 14: [414, 588, 54, 16], 15: [378, 620, 63, 22] };
   const at = (i) => [seen[i][0] / 720, seen[i][1] / 1280, seen[i][2] / 720, seen[i][3] / 1280];
-  const apron = groupTexts(frames(N, (i) => (seen[i] ? [word('Neemsi', at(i))] : [])));
+  const apron = groupTexts(frames(N, (i) => (seen[i] ? [word('Marlek', at(i))] : [])));
   assert.equal(kindOfText(apron[0]), 'maybe');
   const place = apron[0].places[0];
-  // the picture changes inside the words' box (the apron moves) and a little around it, as in that clip
+  // the picture changes inside the words' box (the apron moves) and a little around it
   const w = 96;
   const h = 160;
   const moving = { w, h, std: new Float32Array(w * h).fill(15), moving: 0.68, still_scene: false, regions: [] };
@@ -459,14 +467,14 @@ test('small words that move with a person are not a mark; a faint handle that st
   assert.equal(judgeMarks(faint, moving).status, 'unsure');
 });
 
-test('on real video, words drifting with the picture give nothing and a faint handle that stays put across the middle gives a maybe', { skip: noFont }, async () => {
+test('on real video, words drifting with the picture give nothing and a faint handle that stays put across the middle gives a maybe', { skip: noVideo }, async () => {
   const BIG = (secs) => `testsrc2=s=720x1280:r=30:d=${secs},hue=h=t*40,rotate=a=0.1*sin(t*2):fillcolor=gray`;
   const faint = await make(path.join(work, 'faint.mp4'), ['-f', 'lavfi', '-i', `${BIG(5)},drawtext=fontfile='${FONT}':text='dailyfailsclub':x=160:y=620:fontsize=44:fontcolor=white:alpha=0.4,format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
-  const drift = await make(path.join(work, 'drift.mp4'), ['-f', 'lavfi', '-i', `${BIG(5)},${words('Neemsi', '300+18*t', '580+4*t', 28)},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
+  const drift = await make(path.join(work, 'drift.mp4'), ['-f', 'lavfi', '-i', `${BIG(5)},${words('Marlek', '300+18*t', '580+4*t', 28)},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);
   const f = await checkVideoForMarks(faint);
   assert.ok(f.items.some((i) => i.text === 'dailyfailsclub' && !i.sure), JSON.stringify(f.items));
   const d = await checkVideoForMarks(drift);
-  assert.ok(!d.items.some((i) => /neemsi/i.test(i.text)), JSON.stringify(d.items));
+  assert.ok(!d.items.some((i) => /marlek/i.test(i.text)), JSON.stringify(d.items));
 });
 
 test('a reaction over the clip with no box of its own is still one of the reel\'s reactions', () => {
@@ -479,7 +487,7 @@ test('a reaction over the clip with no box of its own is still one of the reel\'
   assert.deepEqual(reactionSpans(project, 8).map((r) => [r.item.id, r.start, r.from, r.len]), [['o1', 3, 0, 3]]);
 });
 
-test('a reaction with no box is checked in its own file, and its words are not read as part of the clip where the export draws it', { skip: noFont }, async () => {
+test('a reaction with no box is checked in its own file, and its words are not read as part of the clip where the export draws it', { skip: noVideo }, async () => {
   const layout = JSON.parse(fs.readFileSync(path.join(cfg.dataDir, 'layout.json'), 'utf8'));
   fs.mkdirSync(path.join(cfg.reactionLibrary, 'clips'), { recursive: true });
   const rxFile = await make(path.join(cfg.reactionLibrary, 'clips', 'nb9.mp4'), ['-f', 'lavfi', '-i', `testsrc2=s=960x540:r=30:d=3,hue=h=t*40,rotate=a=0.1*sin(t*2):fillcolor=gray,${words('@meme.page', 60, 420, 80)},format=yuv420p`, '-c:v', 'libx264', '-preset', 'ultrafast']);

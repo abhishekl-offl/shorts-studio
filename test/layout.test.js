@@ -112,7 +112,7 @@ test('our own words: title, one row per entry and the mark; the rows stay over a
   const rows = during.slice(1, 5).map(box);
   for (const r of rows) assert.ok(r.x >= 60 && r.x + r.w <= 900, JSON.stringify(r));
   assert.ok(rows[3].y + rows[3].h <= 1520, 'the last row is above YouTube\'s description');
-  assert.equal(ownTextBoxes(p, 12, layout).length, 1 + 4 + 1, 'a full-screen reaction keeps the list on top, as in the hits');
+  assert.equal(ownTextBoxes(p, 12, layout).length, 1 + 4 + 1, 'a full-screen reaction keeps the list on top');
   const withCard = ownTextBoxes(ranking({ card: true }), 12, layout);
   assert.equal(withCard.length, 1 + 1 + 1, JSON.stringify(withCard)); // the card's words, the title and the mark
 });

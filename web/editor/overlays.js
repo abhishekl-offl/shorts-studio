@@ -1,7 +1,7 @@
 // Everything drawn over the picture: text screens, arrows, words over the video, captions that follow the voice,
 // and the channel's own mark. The editor preview and the export page both call drawOverlays(), so the export
 // matches the preview exactly. (Reactions are pictures and videos: the player and ffmpeg place those.)
-import { EPS, arrowAt, captionWords, clipArea, end, layoutFor, rankEntries, videoItemAt, videoTrack } from './model.js';
+import { EPS, arrowAt, captionWords, clipArea, end, layoutFor, rankEntries, rankRows, videoItemAt, videoTrack } from './model.js';
 
 /**
  * Looks a text item can have. x, y is the centre of the text block in a 1080 x 1920 frame. data/layout.json
@@ -94,7 +94,7 @@ function arrowPhase(it, t, st = arrowStyle(it)) {
   const u = t - it.start;
   const alpha = Math.max(0, Math.min(1, u / Math.max(0.01, st.fade_in), (end(it) - t) / Math.max(0.01, st.fade_out)));
   const k = st.land_s > 0 ? Math.min(1, u / st.land_s) : 1;
-  const land = 1 + ((st.land_from || 1) - 1) * (1 - k) ** 3; // eases out onto the target, like the pointers in the hits
+  const land = 1 + ((st.land_from || 1) - 1) * (1 - k) ** 3; // eases out onto the target
   const pulse = it.pulse === false || !st.pulse ? 1 : 1 - (st.pulse * (1 - Math.cos((u / Math.max(0.1, st.pulse_s)) * Math.PI * 2))) / 2;
   return { alpha, scale: land * pulse };
 }
@@ -189,7 +189,7 @@ function labelTimes(project) {
 }
 
 /** True while the picture is a text screen: the rank numbers are not drawn then. (During a full-screen reaction
- *  they stay on top, as in every hit we studied.) */
+ *  they stay on top.) */
 function rankingAside(project, t) {
   return videoItemAt(project, t)?.type === 'card';
 }
@@ -212,11 +212,10 @@ function drawRanking(g, project, t) {
   }
   const L = { ...RANK_LIST, ...(lay.rank_list || {}) };
   const st = styleOf({ style: 'rank' }, 'rank', project);
-  const byN = new Map(entries.map((e) => [e.n, e]));
-  // every number from 1 down the list, also one no clip reaches (it stays empty: viewers wait for it)
-  const ns = Array.from({ length: Math.max(0, ...byN.keys()) }, (_, i) => i + 1);
-  if (!ns.length) return;
-  const step = ns.length > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (ns.length - 1)) : L.gap;
+  // a row per number, top to bottom (a list like 1, 2, 3, 6, 4, or a countdown), also one no clip reaches: it stays empty
+  const rows = rankRows(project);
+  if (!rows.length) return;
+  const step = rows.length > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (rows.length - 1)) : L.gap;
   const band = lay.text_band || {};
   const right = Math.min(band.x1_beside_buttons ?? 880, band.x1 ?? 960); // labels stay clear of YouTube's buttons
   g.save();
@@ -224,12 +223,13 @@ function drawRanking(g, project, t) {
   g.textBaseline = 'middle';
   g.lineJoin = 'round';
   g.font = `${st.weight} ${L.size}px "${st.family}"`;
-  const numW = Math.max(...ns.map((n) => g.measureText(`${n}.`).width));
+  const numW = Math.max(...rows.map((r) => g.measureText(`${r.n}.`).width));
   const revealAt = labelTimes(project);
-  ns.forEach((n, i) => {
-    const e = byN.get(n) || { label: '' };
-    const y = L.y0 + i * step;
-    g.globalAlpha = 1;
+  rows.forEach(({ n, row, entry }) => {
+    const e = entry || { label: '' };
+    const y = L.y0 + row * step;
+    const past = e.end != null && t >= e.end - EPS; // the number no clip reaches never fades
+    g.globalAlpha = past ? (L.past_number_opacity ?? 1) : 1;
     g.font = `${st.weight} ${L.size}px "${st.family}"`;
     if (st.stroke && L.stroke_w) {
       g.strokeStyle = st.stroke;
@@ -242,7 +242,6 @@ function drawRanking(g, project, t) {
     if (!e.label || t < shownAt - EPS) return;
     const lx = L.x + numW + L.size * 0.25;
     const maxW = Math.max(40, Math.min(L.w, right - lx));
-    const past = t >= e.end - EPS;
     g.globalAlpha = Math.min(1, rankPop(t, shownAt) * 1.4) * (past ? L.past_label_opacity : 1);
     g.font = `${st.weight} ${L.label_size}px "${st.family}"`;
     const label = plainText(e.label);
@@ -277,23 +276,17 @@ function drawMark(g, project) {
   const tw = g.measureText(ch.name).width;
   const mw = img ? (h * img.width) / img.height : 0;
   const gap = h * 0.18;
-  const padX = oops ? h * 0.28 : 0;
-  const total = mw + gap + tw + padX * 2;
+  const total = mw + gap + tw;
   const x = markX(wm, total, project.width);
   const y = wm.corner.startsWith('bottom') ? project.height - wm.y - h : wm.y;
   g.globalAlpha = wm.opacity;
   if (oops) {
-    // a small cream label like the diary page, so the dark ink reads on any picture
-    g.fillStyle = '#EFE2C4';
-    g.shadowColor = 'rgba(0,0,0,0.35)';
-    g.shadowBlur = 12;
-    g.beginPath();
-    g.roundRect(x, y, total, h, h * 0.22);
-    g.fill();
-    g.shadowColor = 'transparent';
-    if (img) g.drawImage(img, x + padX * 0.6, y + h * 0.08, mw * 0.84, h * 0.84);
-    g.fillStyle = '#26180C';
-    g.fillText(ch.name, x + padX * 0.6 + mw * 0.84 + gap, y + h / 2 + h * 0.03);
+    // the falling man and the name alone, in see-through white with a soft shadow, no label behind them
+    g.shadowColor = 'rgba(0,0,0,0.5)';
+    g.shadowBlur = 8;
+    if (img) g.drawImage(whiteOf(img), x, y, mw, h);
+    g.fillStyle = '#FFFFFF';
+    g.fillText(ch.name, x + mw + gap, y + h / 2 + h * 0.03);
   } else {
     g.shadowColor = 'rgba(0,0,0,0.55)';
     g.shadowBlur = 10;
@@ -309,6 +302,21 @@ function drawMark(g, project) {
     g.fillText(ch.name, tx, ty);
   }
   g.restore();
+}
+
+/** A white copy of a logo (its shape only), made once per image. */
+const whites = new Map();
+function whiteOf(img) {
+  if (!whites.has(img)) {
+    const c = canvasOf(img.width, img.height);
+    const o = c.getContext('2d');
+    o.drawImage(img, 0, 0);
+    o.globalCompositeOperation = 'source-in';
+    o.fillStyle = '#FFFFFF';
+    o.fillRect(0, 0, img.width, img.height);
+    whites.set(img, c);
+  }
+  return whites.get(img);
 }
 
 /** The box the channel mark covers, in frame pixels (for the checks: our own mark is not another creator's). */
@@ -350,7 +358,7 @@ export function ownTextBoxes(project, t, layout = assets.layout) {
       if ((R.style || lay.rank_style || 'big') === 'big') boxes.push(block('#00', look('rank')));
       else {
         const L = { ...RANK_LIST, ...(lay.rank_list || {}) };
-        const n = Math.max(0, ...rankEntries(project).map((e) => e.n));
+        const n = rankRows(project).length;
         const step = n > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (n - 1)) : L.gap;
         for (let i = 0; i < n; i++) boxes.push([L.x - 10, L.y0 + i * step - L.size * 0.65, (lay.text_band?.x1_beside_buttons ?? 880) - L.x + 20, L.size * 1.3]);
       }
@@ -360,6 +368,15 @@ export function ownTextBoxes(project, t, layout = assets.layout) {
     const wm = { corner: 'top-left', x: 96, y: 256, h: 56, ...(layoutFor(L0, project).watermark || {}), ...(project.watermark_pos || {}) };
     const w = wm.h * 8;
     boxes.push([markX(wm, w, project.width) - 8, (wm.corner.startsWith('bottom') ? project.height - wm.y - wm.h : wm.y) - 8, w + 16, wm.h + 16]);
+  }
+  if (project.captions?.style === 'bold') {
+    const st = boldStyle(project);
+    const s = boldState(project, st, t, 1);
+    if (s) {
+      const x0 = Math.min(...s.shown.map((w) => w.x));
+      const x1 = Math.max(...s.shown.map((w) => w.x + w.width));
+      boxes.push([st.x + x0 - st.size * 0.2, st.y - st.size * 0.7, x1 - x0 + st.size * 0.4, st.size * 1.4]);
+    }
   }
   return boxes.map((b) => b.map((x) => Math.round(x)));
 }
@@ -471,7 +488,8 @@ function textPhase(it, t) {
 
 // ---- diary captions: a small paper page where each word is written in ink as it is spoken ----
 
-const D = { x: 50, y: 1250, w: 880, h: 196, padL: 40, padR: 36, padT: 20, lh: 76, size: 54, ink: '#26180C', visible: 2 };
+// one line high, in a ranking's bottom text slot (between the list and our mark), so it hides little of the clip
+const D = { x: 50, y: 1420, w: 880, h: 92, padL: 34, padR: 30, padT: 8, lh: 86, size: 50, ink: '#26180C', visible: 1 };
 const canvasOf = (w, h) => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
 let paper = null;
 let textLayer = null;
@@ -608,6 +626,96 @@ function drawDiary(g, project, t, rev) {
   g.drawImage(textLayer, D.x, D.y);
 }
 
+// ---- bold captions: the spoken words, big and bold in the lower middle of the picture ----
+
+// One line at a time: each word appears as it is spoken, 3 to 5 words to a line; when the line is full, or the
+// voice starts a new line, the next set replaces it, like film subtitles. No paper. The line sits in the text
+// band beside YouTube's buttons (x 96 to 880, so centred on 488), under the list and above YouTube's title area
+// (1520). The face is the diary strip's Apple Chancery. `project.captions` can override any of these (size, y,
+// family, color, stroke, strokeW, w, hold).
+const BOLD = { x: 488, y: 1410, w: 760, size: 78, family: 'Apple Chancery', weight: 400, color: '#FFFFFF', stroke: '#000000', strokeW: 7, hold: 1.2, pop: 0.1 };
+const boldStyle = (project) => ({ ...BOLD, ...(project.captions || {}) });
+let measureCtx = null;
+let boldCache = { key: null, words: [] };
+
+/** Each caption word with its line and x (from the line's centre), a new line per voice line or when full. */
+function boldLayout(project, st, rev) {
+  const key = `${rev}|${st.family}|${st.weight}|${st.size}|${st.w}`;
+  if (boldCache.key === key) return boldCache.words;
+  let measure = (w) => w.length * st.size * 0.58; // the server (the checks) has no canvas: an estimate
+  try {
+    measureCtx ||= canvasOf(8, 8).getContext('2d');
+    measureCtx.font = `${st.weight} ${st.size}px "${st.family}"`;
+    measure = (w) => measureCtx.measureText(w).width;
+  } catch {
+    /* no canvas here */
+  }
+  const space = measure(' ');
+  const out = [];
+  let x = 0;
+  let line = -1;
+  let group = null;
+  for (const w of captionWords(project)) {
+    const width = measure(w.w);
+    if (line < 0 || w.group !== group || x + width > st.w) {
+      line++;
+      x = 0;
+      group = w.group;
+    }
+    out.push({ ...w, line, x, width });
+    x += width + space;
+  }
+  const widths = new Map();
+  for (const w of out) widths.set(w.line, w.x + w.width);
+  for (const w of out) w.x -= widths.get(w.line) / 2;
+  boldCache = { key, words: out };
+  return out;
+}
+
+/** What is on screen at t: the line holding the last word spoken so far, while it is fresh; null for none. */
+function boldState(project, st, t, rev) {
+  const lay = boldLayout(project, st, rev);
+  let last = -1;
+  for (let i = 0; i < lay.length && lay[i].t0 <= t; i++) last = i;
+  if (last < 0) return null;
+  const cur = lay[last];
+  if (t > cur.t1 + st.hold) return null; // it has said its piece and nothing new has come
+  // a line never carries over the cut into the next entry
+  const items = videoTrack(project)?.items || [];
+  if (items.some((it, k) => k > 0 && it.entry !== false && it.start > cur.t0 + EPS && it.start <= t + EPS)) return null;
+  const shown = lay.filter((w) => w.line === cur.line && w.t0 <= t);
+  return { line: cur.line, shown, moving: t - cur.t0 < st.pop };
+}
+
+function drawBold(g, project, t, rev) {
+  const st = boldStyle(project);
+  const s = boldState(project, st, t, rev);
+  if (!s) return;
+  g.save();
+  g.font = `${st.weight} ${st.size}px "${st.family}"`;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  for (const w of s.shown) {
+    // each word pops in where it belongs; the line's place never shifts
+    const k = Math.min(1, (t - w.t0) / st.pop);
+    const ease = 1 - (1 - k) * (1 - k);
+    g.save();
+    g.globalAlpha = ease;
+    g.translate(st.x + w.x + w.width / 2, st.y);
+    g.scale(0.85 + 0.15 * ease, 0.85 + 0.15 * ease);
+    if (st.stroke && st.strokeW) {
+      g.strokeStyle = st.stroke;
+      g.lineWidth = st.strokeW;
+      g.strokeText(w.w, -w.width / 2, 0);
+    }
+    g.fillStyle = st.color;
+    g.fillText(w.w, -w.width / 2, 0);
+    g.restore();
+  }
+  g.restore();
+}
+
 /** Draw every overlay for time t. `rev` changes whenever the project changes (it keys the caption layout). */
 export function drawOverlays(g, project, t, rev = 0) {
   g.clearRect(0, 0, project.width, project.height);
@@ -638,6 +746,7 @@ export function drawOverlays(g, project, t, rev = 0) {
     }
   }
   if (project.captions?.style === 'diary') drawDiary(g, project, t, rev);
+  else if (project.captions?.style === 'bold') drawBold(g, project, t, rev);
   drawRanking(g, project, t);
   drawMark(g, project);
 }
@@ -685,6 +794,10 @@ export function overlayKey(project, t) {
       if (t - w.t0 < 0.36) moving = true; // still being written, or the page is still scrolling
     }
     parts.push(moving ? `d:${t.toFixed(4)}` : `d:${shown}`);
+  }
+  if (project.captions?.style === 'bold') {
+    const s = boldState(project, boldStyle(project), t, 1); // the render page draws with rev 1 too
+    parts.push(s ? `b:${s.line}:${s.shown.length}:${s.moving ? t.toFixed(4) : 'still'}` : 'b:-');
   }
   return parts.join('|');
 }

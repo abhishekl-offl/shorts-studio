@@ -1,19 +1,25 @@
 // Build a first cut of a ranking Short from a short plan file: the clips in order, where each one starts and ends,
-// a hold (freeze, with an optional push-in) on its key moment, the sounds he asked for or Claude picks by his rules,
-// a teaser label, our own line after the payoff, an optional arrow and reaction cutaway, the default music, the riser
-// under the intro only and his whoosh on each cut between entries. The rules come from CLAUDE.md ("His decisions",
-// 8b); times in the plan are seconds in each source clip.
+// a hold (freeze, with an optional push-in) on its key moment, the sounds the plan names or the best match by tags and score,
+// a teaser label, our own line after the payoff, an optional arrow and reaction cutaway, the default music, one short
+// opening voice line over the first clip (or an intro with a riser) and a whoosh on each cut between entries.
+// Times in the plan are seconds in each source clip.
 //
 //   node tools/build_from_plan.js projects/<id>/plan.json      (replaces an earlier cut of the same project)
 //
 // Plan: { id, name, format: "ranking", channel: "unreal", title,
+//   numbers?: [1, 2, 3, 6, 4] | false  (the list's numbers top to bottom, filled from the bottom row up in play order;
+//                                      left out, LIST_NUMBERS in web/editor/model.js; false: a countdown)
 //   entries: [{ clip, in, out, label, line: { text, at, dur? }, muted?, top?: true (keep the top of a tall clip),
 //     freeze?: { at, dur, push?: { center: [x, y], zoom } },
 //     sounds?: [{ file? | when: [...], at, gain_db?, len? (seconds to play, faded out), moment, by?: "owner" }],
 //     cutaway?: { when: [...], dur, moment } }],
 //   arrow?: { entry, from, to, x, y, angle },
-//   intro?: { entry, at, blur?, voice? } }  (a clip of this Short, fully blurred, under his voice line and the riser;
-//                                           the first clip starts as the riser ends)
+//   opener?: { voice, at?, gain_db? }  (instead of an intro, one short voice line such as
+//                                      "proj:<id>/voice/opener.wav" over the first clip; `at` is seconds after that
+//                                      clip starts in the Short, not a time in the source clip (0.1 by default))
+//   intro?: { entry, at, blur?, voice? }  (a clip of this Short, fully blurred, under the voice line and the riser;
+//                                           the first clip starts as the riser ends. Not with opener)
+//   transition?: false }   (no whoosh on the cuts; left out, the sound library must have whoosh-wind.mp3)
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg, resolveSrc } from '../server/lib/config.js';
@@ -33,6 +39,7 @@ if (!planFile) {
   process.exit(1);
 }
 const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+if (plan.intro && plan.opener) throw new Error('The plan has both "intro" and "opener": keep one.');
 const ID = plan.id;
 const dir = projectDir(ID);
 for (const f of ['project.json', 'baseline.json']) if (fs.existsSync(path.join(dir, f))) fs.renameSync(path.join(dir, f), path.join(dir, `${f}.old`));
@@ -56,14 +63,14 @@ const sfx = p.tracks.find((t) => t.id === 'sfx').items;
 const music = p.tracks.find((t) => t.id === 'music').items;
 const area = M.clipArea(layout, p);
 
-// ---- the intro: a clip of this Short, fully blurred, under the voice line and the riser (the hits open this way) ----
+// ---- the intro: a clip of this Short, fully blurred, under the voice line and the riser ----
 const entries = [];
 let at = 0;
 let intro = null;
 if (plan.intro) {
   const voice = plan.intro.voice ? await probe(resolveSrc(plan.intro.voice)) : null;
   const riser = chooseSound('sfx', ['Build-up', 'Transition'], 'The riser under the intro, ending as the first clip starts');
-  // where the riser really ends: the metallic riser's file runs on in silence for 0.86 s after its build-up
+  // where the riser really ends: a file can run on in silence after its build-up
   const env = await peaks(path.join(cfg.sfxLibrary, 'sounds', riser.best.file));
   const lastLoud = env.peaks.findLastIndex((v) => v >= 0.03);
   const riserLen = lastLoud >= 0 ? r3(Math.min(riser.best.seconds, (lastLoud + 1) / env.per_second)) : riser.best.seconds;
@@ -116,7 +123,7 @@ for (const [i, e] of plan.entries.entries()) {
   entries.push(x);
 }
 
-// ---- a reaction cutaway right after an entry's payoff (his usual kind), picked by the reaction library's rules ----
+// ---- a reaction cutaway right after an entry's payoff, picked by the reaction library's rules ----
 // (before words and sounds, because it moves the entries after it)
 const cutaways = [];
 for (const x of entries) {
@@ -143,9 +150,10 @@ for (const x of entries) {
 }
 
 // ---- words: the title, teaser labels (in the list), our own line after each payoff ----
-p.ranking = { title: plan.title, style: 'list', count: 'down' };
+// the list 1, 2, 3, 6, 4 unless the plan names its own numbers, or says false for a countdown
+p.ranking = { title: plan.title, style: 'list', count: 'down', ...(plan.numbers === false ? {} : { numbers: [...(Array.isArray(plan.numbers) ? plan.numbers : M.LIST_NUMBERS)] }) };
 const rl = { y0: 790, gap: 125, size: 72, ...(layout.rank_list || {}) };
-const rows = Math.max(1, ...M.rankEntries(p).map((r) => r.n)); // the list has a row per number, also the one never reached
+const rows = Math.max(1, M.rankRows(p).length); // the list has a row per number, also the one never reached
 const lineY = Math.min(1430, Math.round(rl.y0 + (rows - 1) * rl.gap + rl.size * 0.65 + 30 + 40)); // just under the list
 for (const [i, x] of entries.entries()) {
   if (!x.e.line) continue;
@@ -161,7 +169,7 @@ function chooseSound(kind, when, moment, by = 'claude') {
   const [best, ...rest] = fitting;
   return { best, slot: { when, moment, alts: rest.slice(0, 4).map((s) => ({ sound: s.file, why: `Shares ${tagsIn(s, when).join(', ')}` })), picked_by: by } };
 }
-/** A sound he named: its own tags describe the moment, and the runners-up are the sounds that share them. */
+/** A sound the plan names: its own tags describe the moment, and the runners-up are the sounds that share them. */
 function namedSound(file, moment, by = 'owner') {
   const s = sounds.find((x) => x.file === file || x.name?.toLowerCase() === String(file).toLowerCase());
   if (!s) throw new Error(`No sound called ${file} in the library`);
@@ -175,10 +183,10 @@ function soundItem(s, { start, gain_db, slot, ...more }) {
   return { id: M.newId('a'), type: 'audio', sound: s.file, src: `sfx:${s.file}`, srcDur: s.seconds, start: r3(start), in: cut ? cut.in : lead, out: cut ? cut.out : s.seconds, ...(cut ? { max_out: cut.out } : {}), gain_db: s.level_db ?? gain_db, slot, ...more };
 }
 {
-  // music: the one he named, else his default track (QKThr), from where it really plays, clean end for the loop
-  const pick = plan.music?.file ? namedSound(plan.music.file, 'Music under the whole Short', 'owner') : chooseSound('music', plan.music?.when || ['Default background music', 'Default track', 'Slow background music'], 'His default track under the whole Short');
+  // music: the one the plan names, else the track tagged as default, from where it really plays, clean end for the loop
+  const pick = plan.music?.file ? namedSound(plan.music.file, 'Music under the whole Short', 'owner') : chooseSound('music', plan.music?.when || ['Default background music', 'Default track', 'Slow background music'], 'The default track under the whole Short');
   // it comes in with the first clip when there is an intro (the voice and the riser carry the intro), and plays again
-  // from its start, with a short crossfade, when the track is shorter than the Short (QKThr in the library is 17.7 s)
+  // from its start, with a short crossfade, when the track is shorter than the Short
   const total = M.totalDuration(p);
   const fade = 0.3;
   for (let start = intro ? intro.dur : 0, n = 0; start < total - 0.5; n++) {
@@ -193,10 +201,19 @@ if (intro) {
   // the whole riser, its last sound landing as the first clip starts
   sfx.push({ ...soundItem(intro.riser.best, { start: r3(Math.max(0, intro.dur - intro.riserLen)), gain_db: -8, slot: intro.riser.slot, fade_out: 0.03 }), in: 0, out: intro.riserLen });
 }
+if (plan.opener) {
+  // no intro: one short voice line over the start of the first clip, no blur, no riser
+  const voice = await probe(resolveSrc(plan.opener.voice));
+  const lead = plan.opener.at ?? 0.1;
+  const first = entries[0];
+  p.tracks.find((t) => t.id === 'voice').items.push({ id: 'v_opener', type: 'audio', src: plan.opener.voice, start: r3(first.start + lead), in: 0, out: r3(voice.duration), gain_db: plan.opener.gain_db ?? 0, slot: { when: [], moment: 'The opening line in the narration voice, over the first clip', alts: [], picked_by: 'owner' } });
+  // it must stay short, never running through the first clip
+  if (voice.duration > 2.5) console.log(`WARNING: the opening line is ${voice.duration.toFixed(2)} s long; keep it under 2.5 s.`);
+  if (lead + voice.duration > 0.6 * (first.end - first.start)) console.log(`WARNING: the opening line runs to ${(lead + voice.duration).toFixed(2)} s, past 60% of the first clip (${(first.end - first.start).toFixed(2)} s).`);
+}
 if (plan.transition !== false) {
-  // between entries: the library Whoosh starting on the cut, at -6 dB (his pick, 29 Nov 2026: he swapped the air whoosh
-  // for it by hand in the crocodile Short). The riser is only for the intro, never between entries.
-  const { best, slot } = namedSound('whoosh-wind.mp3', 'His whoosh on the cut into the next entry');
+  // between entries: the library Whoosh starting on the cut, at -6 dB. The riser is only for the intro, never between entries.
+  const { best, slot } = namedSound('whoosh-wind.mp3', 'Whoosh on the cut into the next entry');
   for (const x of entries.slice(1)) sfx.push(soundItem(best, { start: x.start, gain_db: -6, slot, anchor: 'cut' }));
 }
 for (const x of entries) {
@@ -245,4 +262,5 @@ saveProject(ID, p);
 writeJson(path.join(dir, 'baseline.json'), p); // the first cut as handed over
 const numbers = new Map(M.rankEntries(p).map((r) => [r.id, r.n]));
 for (const x of entries) console.log(`#${numbers.get(x.item.id)} ${x.e.label}: ${x.e.clip} ${x.e.in}-${x.e.out}s, in the Short ${x.start.toFixed(2)}-${x.end.toFixed(2)}s${x.item.fit ? ` (${x.item.fit})` : ''}`);
+if (M.totalDuration(p) > M.rankingMaxSeconds(p) + M.EPS) console.log(`WARNING: the Short is ${M.totalDuration(p).toFixed(2)} s long, over the maximum of ${M.rankingMaxSeconds(p)} s: cut each clip to its moment.`);
 console.log(`total ${M.totalDuration(p).toFixed(2)} s  ->  http://127.0.0.1:${cfg.port}/editor/?p=${ID}`);

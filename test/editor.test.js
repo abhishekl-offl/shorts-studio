@@ -17,9 +17,9 @@ function project() {
         id: 'video',
         type: 'video',
         items: [
-          { id: 'v1', type: 'clip', src: 'yt:a.mp4', in: 2, out: 5, srcDur: 10, start: 0 },
-          { id: 'v2', type: 'freeze', src: 'yt:a.mp4', at: 5, dur: 2, start: 0 },
-          { id: 'v3', type: 'clip', src: 'yt:b.mp4', in: 0, out: 4, srcDur: 4, start: 0 },
+          { id: 'v1', type: 'clip', src: 'clip:a.mp4', in: 2, out: 5, srcDur: 10, start: 0 },
+          { id: 'v2', type: 'freeze', src: 'clip:a.mp4', at: 5, dur: 2, start: 0 },
+          { id: 'v3', type: 'clip', src: 'clip:b.mp4', in: 0, out: 4, srcDur: 4, start: 0 },
         ],
       },
       { id: 'text', type: 'text', items: [{ id: 't1', type: 'text', start: 5.5, dur: 1, text: 'hi' }] },
@@ -116,7 +116,7 @@ test('captions follow their voice line and are trimmed with it', () => {
     id: 'voice',
     type: 'audio',
     role: 'voice',
-    items: [{ id: 'n1', type: 'audio', src: 'yt:l.wav', start: 2, in: 0.5, out: 1.5, caption: { group: 1, words: [{ w: 'early', s: 0.1, e: 0.3 }, { w: 'kept', s: 0.6, e: 0.9 }, { w: 'late', s: 1.7, e: 1.9 }] } }],
+    items: [{ id: 'n1', type: 'audio', src: 'clip:l.wav', start: 2, in: 0.5, out: 1.5, caption: { group: 1, words: [{ w: 'early', s: 0.1, e: 0.3 }, { w: 'kept', s: 0.6, e: 0.9 }, { w: 'late', s: 1.7, e: 1.9 }] } }],
   });
   const words = M.captionWords(p);
   assert.deepEqual(words.map((w) => w.w), ['kept']);

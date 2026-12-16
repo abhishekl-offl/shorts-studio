@@ -6,7 +6,7 @@
 // freezes}, marks, file, project, checked_at}. Each problem is {check, message, at?}: plain words for the owner.
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultBox, dur, end, layoutFor, overlayTrack, rankEntries, videoTrack } from '../../web/editor/model.js';
+import { defaultBox, dur, end, layoutFor, overlayTrack, rankRows, rankingMaxSeconds, videoTrack } from '../../web/editor/model.js';
 import { cfg, resolveSrc } from '../lib/config.js';
 import { probe, run } from '../lib/ff.js';
 import { readJson, writeJson } from '../lib/store.js';
@@ -241,20 +241,19 @@ export function ownTextSpans(project, layout, total) {
     const fmt = layout.formats?.[project.format] || {};
     if (R.title) add(textBox({ text: R.title, style: 'title' }, layout, project), 0, total);
     if ((R.style || fmt.rank_style || layout.rank_style || 'big') === 'list') {
-      // as drawRanking (web/editor/overlays.js) lays out the list: a row per number from the top, smallest first;
-      // a label shows after its number from the moment its clip starts
+      // as drawRanking (web/editor/overlays.js) lays out the list: a row per number from the top (rankRows: smallest
+      // first, or his list 1, 2, 3, 6, 4); a label shows after its number from the moment its clip starts
       const L = { x: 96, y0: 790, y_last_max: 1480, gap: 140, size: 66, label_size: 46, w: 700, ...(fmt.rank_list || layout.rank_list || {}) };
       const band = fmt.text_band || layout.text_band || {};
       const right = Math.min(band.x1_beside_buttons ?? 880, band.x1 ?? 960);
-      const rows = rankEntries(project).sort((a, b) => a.n - b.n);
-      const top = Math.max(0, ...rows.map((e) => e.n)); // a row per number, also one no clip reaches
-      const step = top > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (top - 1)) : L.gap;
-      const numW = (String(top).length + 1) * L.size * 0.6;
-      rows.forEach((e) => {
-        if (!e.label) return;
+      const rows = rankRows(project); // a row per number, also one no clip reaches
+      const step = rows.length > 1 ? Math.min(L.gap, (L.y_last_max - L.y0) / (rows.length - 1)) : L.gap;
+      const numW = (String(Math.max(0, ...rows.map((r) => r.n))).length + 1) * L.size * 0.6;
+      rows.forEach(({ row, entry: e }) => {
+        if (!e?.label) return;
         const lx = L.x + numW + L.size * 0.25;
         const labelW = Math.min(Math.max(40, Math.min(L.w, right - lx)), String(e.label).replace(/[*_]/g, '').length * L.label_size * 0.55);
-        add([L.x, L.y0 + (e.n - 1) * step - L.size * 0.6, lx - L.x + labelW, L.size * 1.2], e.start, total, 20);
+        add([L.x, L.y0 + row * step - L.size * 0.6, lx - L.x + labelW, L.size * 1.2], e.start, total, 20);
       });
     }
   }
@@ -344,6 +343,9 @@ export async function checkVideo(file, { project = null, save = true, marks = tr
   // length and size
   if (total > 180) hard.push({ check: 'length', message: `It is ${clock(total)} long. Shorts can be up to 3 minutes.` });
   else if (total > 60) note.push({ check: 'length', message: `It is ${clock(total)} long. That is fine for Shorts (up to 3 minutes), but rankings usually keep more viewers under a minute.` });
+  // the maximum for a ranking (32 s, 35 s on Oops Diary); a few hundredths over is rounding in the file
+  const maxS = rankingMaxSeconds(project);
+  if (project?.ranking && total > maxS + 0.05) hard.push({ check: 'length', message: `It is ${total.toFixed(1)} s long. A ranking is ${maxS} s at most.` });
   if (info.width !== 1080 || info.height !== 1920) warn.push({ check: 'size', message: `The video is ${info.width} x ${info.height}, not 1080 x 1920.` });
   if (info.fps && info.fps < 24) warn.push({ check: 'size', message: `It plays at ${Math.round(info.fps)} frames a second; 30 looks smoother.` });
 

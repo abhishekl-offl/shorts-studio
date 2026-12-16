@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as M from '../web/editor/model.js';
-import { pickPairSound, pickReactions, rankReactions } from '../web/editor/rank.js';
+import { pickPairSound, pickReactions, rankReactionSwaps } from '../web/editor/rank.js';
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg || ''} expected ${b}, got ${a}`);
 
@@ -13,8 +13,8 @@ function project() {
     fps: 30,
     tracks: [
       { id: 'video', type: 'video', items: [
-        { id: 'v1', type: 'clip', src: 'yt:a.mp4', in: 0, out: 4, srcDur: 10, start: 0 },
-        { id: 'v2', type: 'clip', src: 'yt:b.mp4', in: 0, out: 3, srcDur: 3, start: 0 },
+        { id: 'v1', type: 'clip', src: 'clip:a.mp4', in: 0, out: 4, srcDur: 10, start: 0 },
+        { id: 'v2', type: 'clip', src: 'clip:b.mp4', in: 0, out: 3, srcDur: 3, start: 0 },
       ] },
       { id: 'sfx', type: 'audio', role: 'sfx', items: [{ id: 's1', type: 'audio', src: 'sfx:x.mp3', sound: 'x.mp3', start: 2.5, in: 0, out: 0.5, pair_of: 'r1' }] },
     ],
@@ -93,9 +93,9 @@ const RX = [
 ];
 
 test('replacements: only items whose place allows the slot, most shared tags first, then score', () => {
-  const r = rankReactions({ reactions: RX, slot: { when: ['Fail aftermath', 'Laugh'] }, current: 'a', place: 'over' });
+  const r = rankReactionSwaps({ reactions: RX, slot: { when: ['Fail aftermath', 'Laugh'] }, current: 'a', place: 'over' });
   assert.deepEqual(r.map((x) => `${x.id}:${x.tier}`), ['b:fits', 'e:other', 'd:other'], 'no shared tags: by score');
-  const after = rankReactions({ reactions: RX, slot: { when: ['Fail aftermath', 'Laugh'] }, current: 'a', place: 'after' });
+  const after = rankReactionSwaps({ reactions: RX, slot: { when: ['Fail aftermath', 'Laugh'] }, current: 'a', place: 'after' });
   assert.equal(after[0].id, 'c', 'c shares the most tags with the moment and with a');
   assert.ok(!after.some((x) => x.id === 'd'), 'an over-only reaction is never offered after the clip');
 });
@@ -119,7 +119,7 @@ test('a silent reaction gets the best fitting sound effect, never music', () => 
 test('ranking numbers come from the clip order and stay right after edits', () => {
   const p = project();
   p.ranking = { title: 'Best fails', style: 'big', count: 'down' };
-  // counting down, one number more than there are clips, never reached (owner, 29 Nov 2026): 3, 2 for two clips
+  // counting down, one number more than there are clips, never reached: 3, 2 for two clips
   assert.deepEqual(M.rankEntries(p).map((e) => `${e.id}:${e.n}`), ['v1:3', 'v2:2']);
   M.switchPlace(p, 'r1', 'after'); // a full-screen reaction after v1 belongs to v1's entry
   const [a, b] = M.rankEntries(p);

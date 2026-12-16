@@ -12,14 +12,17 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg, resolveSrc } from '../lib/config.js';
-import { ffmpeg, probe } from '../lib/ff.js';
+import { ffmpeg, probe, startError } from '../lib/ff.js';
 import { readJson } from '../lib/store.js';
-import { bandColor, captionWords, clipArea, defaultBox, dur, fitMode, normalizeProject, overlayTrack, reactionAudio, totalDuration, videoTrack, viewMoves, viewRect } from '../../web/editor/model.js';
+import { bandColor, captionWords, clipArea, defaultBox, dur, fitMode, normalizeProject, overlayTrack, reactionAudio, totalDuration, transitionInto, videoTrack, viewMoves, viewRect } from '../../web/editor/model.js';
 import { cardColor } from '../../web/editor/overlays.js';
 
 const jobs = new Map();
 export const getJob = (id) => jobs.get(id);
 const n3 = (v) => (Math.round(v * 1000) / 1000).toString();
+const n6 = (v) => (Math.round(v * 1e6) / 1e6).toString();
+// ffmpeg's xfade transition for each style of whoosh into an entry (model.js transitionInto)
+const XFADE = { blur: 'hblur', slide: 'slideleft', zoom: 'zoomin', fade: 'fade' };
 
 export function hasOverlay(project) {
   if (project.channel && project.watermark !== false) return true; // the channel's own mark is on every frame
@@ -84,6 +87,8 @@ async function buildGraph(project, workDir, layout = readJson(path.join(cfg.data
   const vTrack = videoTrack(project);
   const frame = (t) => Math.round(t * fps);
   const vLabels = [];
+  const vFrames = []; // how many frames each label holds
+  const vIndex = []; // its index in the video track
 
   const placeAudio = (inLabel, channels, seconds, start, gainDb, fadeIn, fadeOut) => {
     const fi = Math.max(0.004, fadeIn || 0);
@@ -146,11 +151,35 @@ async function buildGraph(project, workDir, layout = readJson(path.join(cfg.data
       filters.push(`[${i}:v]${tail}`);
     }
     vLabels.push(`[v${k}]`);
+    vFrames.push(frames);
+    vIndex.push(k);
   }
   if (!vLabels.length) throw new Error('The project has no video');
   // frame exact from here on: time base 1/fps, frame n at n/fps (concat's own microsecond rounding moved frames)
   const band = padded ? `,pad=${W}:${H}:${AX}:${AY}:color=${ffColor(bandColor(layout, project) || '#000000')}` : '';
-  filters.push(`${vLabels.join('')}concat=n=${vLabels.length}:v=1:a=0,settb=1/${fps},setpts=N${band}[vcat]`);
+  if (!vIndex.some((k) => transitionInto(project, k))) filters.push(`${vLabels.join('')}concat=n=${vLabels.length}:v=1:a=0,settb=1/${fps},setpts=N${band}[vcat]`);
+  else {
+    // The whoosh into an entry (model.js transitionInto): the picture before the cut is
+    // held half the transition's frames past it, the entry starts that many frames early, and xfade mixes those
+    // frames (a sideways blur by default), so every other frame keeps its time and the total does not change.
+    let joined = vLabels[0];
+    let joinedFrames = vFrames[0];
+    for (let i = 1; i < vLabels.length; i++) {
+      const tr = transitionInto(project, vIndex[i]);
+      if (tr) {
+        // xfade wants both inputs on one time base (concat hands on microseconds), so both are pinned to 1/fps
+        const half = tr.frames / 2;
+        filters.push(
+          `${joined}settb=1/${fps},tpad=stop=${half}:stop_mode=clone[ta${i}]`,
+          `${vLabels[i]}settb=1/${fps},tpad=start=${half}:start_mode=clone[tb${i}]`,
+          `[ta${i}][tb${i}]xfade=transition=${XFADE[tr.style] || XFADE.blur}:duration=${n6(tr.frames / fps)}:offset=${n6((joinedFrames - half) / fps)}[tj${i}]`,
+        );
+      } else filters.push(`${joined}${vLabels[i]}concat=n=2:v=1:a=0[tj${i}]`);
+      joined = `[tj${i}]`;
+      joinedFrames += vFrames[i];
+    }
+    filters.push(`${joined}settb=1/${fps},setpts=N${band}[vcat]`);
+  }
 
   let vout = 'vcat';
   // reactions over the picture: the see-through copy for green screen, a white frame round the others.
@@ -277,6 +306,7 @@ async function run(job) {
     for (let x; (x = m.exec(d.toString())); ) last = x;
     if (last) job.progress = Math.min(0.99, Number(last[1]) / 1e6 / g.total);
   });
+  ff.on('error', (err) => (errTail = startError(cfg.ffmpeg, err).message)); // it did not start: 'close' follows
   const ffExit = new Promise((resolve) => ff.on('close', resolve));
 
   let chrome = null;
@@ -299,7 +329,7 @@ async function run(job) {
         { stdio: 'ignore' },
       );
       chrome.on('error', (err) => job.failFrames(new Error(`Could not start Chrome for the text layer: ${err.message}`)));
-      await Promise.race([framesDone, ffExit.then((code) => (code === 0 ? null : Promise.reject(new Error('ffmpeg stopped early'))))]);
+      await Promise.race([framesDone, ffExit.then((code) => (code === 0 ? null : Promise.reject(new Error(`ffmpeg stopped early: ${errTail.split('\n').slice(-8).join('\n')}`))))]);
       ff.stdin.end();
     }
     const code = await ffExit;

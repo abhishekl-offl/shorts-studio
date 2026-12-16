@@ -1,4 +1,4 @@
-// Editing reactions, riders and learning (second review, group B). Run with: node --test
+// Editing reactions, riders and learning. Run with: node --test
 // The model and learning rules are tested directly. The editor page (main.js, with the real timeline, stage and
 // side panel code) runs here on a small stand-in for the browser: nothing is drawn, saved or sent.
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ const vids = (p) => M.videoTrack(p).items.map((x) => x.id);
 
 /** Clips A, B and C, 3 s each, with empty text, sound and reaction tracks. */
 function reel() {
-  const clip = (id) => ({ id, type: 'clip', src: `yt:${id}.mp4`, in: 0, out: 3, srcDur: 10, start: 0 });
+  const clip = (id) => ({ id, type: 'clip', src: `clip:${id}.mp4`, in: 0, out: 3, srcDur: 10, start: 0 });
   const p = {
     width: 1080,
     height: 1920,
@@ -293,7 +293,7 @@ function over(p, rid, fields = {}) {
 }
 
 test('Add after gives a full-screen reaction its own length, from its first frame', () => {
-  // the hits' cutaway lengths (REPORT.md): clips up to 1.5 s, pictures 0.8 s, shorter media as long as they are
+  // full-screen cutaways are short: clips up to 1.5 s, pictures 0.8 s, shorter media as long as they are
   for (const [rid, want] of [['clip4', 1.5], ['long', 1.5], ['pic', 0.8], ['green', 1.15]]) {
     open(reel());
     app.preview.t = 1; // the playhead in clip A

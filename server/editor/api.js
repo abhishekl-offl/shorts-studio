@@ -14,8 +14,10 @@ import { trackArrow } from './track.js';
 import { loadCuts, loadSounds, saveCut, warmLeads } from './sounds.js';
 
 export async function register(app) {
-  warmLeads(); // measured in the background; sounds gain a `lead` as they are done
-  warmReactionLeads(); // the same for see-through reaction clips that start empty
+  // Both library files are written by hand: a mistake in one is reported, and must not stop the server.
+  const unread = (file) => (err) => console.error(`Could not read ${file}: ${err.message}`);
+  warmLeads().catch(unread(path.join(cfg.sfxLibrary, 'sounds.json'))); // measured in the background; sounds gain a `lead` as they are done
+  warmReactionLeads().catch(unread(path.join(cfg.reactionLibrary, 'reactions.json'))); // the same for see-through reaction clips that start empty
 
   app.get('/api/projects', () => listProjects());
 

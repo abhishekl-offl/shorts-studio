@@ -1,10 +1,11 @@
-// The reaction library as the editor sees it: reaction clips and meme images the owner scored and tagged.
-// The library itself (../reaction_library) is read only here. Its rules are in its README: read all of an
-// item's `when` tags together, then weigh `score`; never use removed or untagged items.
+// The reaction library as the editor sees it: reaction clips and meme images, scored and tagged by a person.
+// The library itself (libraries/reactions) is read only here. Its rules: read all of an item's `when` tags
+// together, then weigh `score`; never use removed or untagged items.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
+import { startError } from '../lib/ff.js';
 import { readJson, writeJson } from '../lib/store.js';
 
 let cache = null; // {mtimeMs, data}
@@ -56,13 +57,13 @@ const LEAD_V = 2; // the way of measuring; leads measured an older way are measu
 
 /** Seconds until something shows: the first frame (10 a second, at 256 x 144) with at least 20 pixels showing. */
 export function measureLead(file) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const W = 256;
     const H = 144;
     const child = spawn(cfg.ffmpeg, ['-v', 'error', '-c:v', 'libvpx-vp9', '-i', file, '-vf', `fps=10,scale=${W}:${H},format=yuva420p,extractplanes=a`, '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
-    child.on('error', () => resolve(0));
+    child.on('error', (err) => reject(startError(cfg.ffmpeg, err)));
     child.on('close', () => {
       const buf = Buffer.concat(chunks);
       const size = W * H;
@@ -91,7 +92,12 @@ export function warmReactionLeads() {
       const file = path.join(cfg.reactionLibrary, r.alpha.slice(3));
       const mtime = fs.statSync(file).mtimeMs;
       if (leads[r.alpha]?.mtime === mtime && leads[r.alpha]?.v === LEAD_V) continue;
-      leads[r.alpha] = { lead: await measureLead(file), mtime, v: LEAD_V };
+      try {
+        leads[r.alpha] = { lead: await measureLead(file), mtime, v: LEAD_V };
+      } catch (err) {
+        console.warn(`could not measure ${r.id}: ${err.message}`); // nothing is kept, so it is measured next time
+        continue;
+      }
       changed = true;
     }
     if (changed) {

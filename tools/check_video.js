@@ -36,7 +36,7 @@ const file = opt.file ? path.resolve(opt.file) : project ? latestExport(project.
 if (!file) fail('Give a video file, or --project <id> for its newest export.');
 if (!fs.existsSync(file)) fail(`No video at ${file}`);
 
-const rep = await checkVideo(file, { project, save: opt.save });
+const rep = await checkVideo(file, { project, save: opt.save }).catch((err) => fail(err.message));
 if (opt.json) console.log(JSON.stringify(rep, null, 1));
 else {
   console.log(path.basename(file));

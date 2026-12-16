@@ -336,6 +336,42 @@ export function retimeCaption(caption, text, span) {
   };
 }
 
+// ---- the whoosh into an entry: a short blur across the cut ----
+
+export const TRANSITION_FRAMES = 4; // two frames before the cut and two after it: about 0.13 s at 30 fps
+
+/**
+ * The transition into video-track item k, or null: the item's own `transition` ({style, frames} or false),
+ * else the project's default (`project.transition`, {style: "blur", frames?}) on every entry after the first.
+ * Pieces with `entry` false are jump cuts inside a clip and a full-screen reaction follows its clip, so those
+ * get none by default. `frames` is even: half before the cut, half after it.
+ */
+export function transitionInto(project, k) {
+  const items = videoTrack(project)?.items || [];
+  const it = items[k];
+  if (!it || k === 0) return null;
+  const own = it.transition !== undefined;
+  const tr = own ? it.transition : project.transition;
+  if (!tr || (!own && (it.entry === false || it.type === 'reaction'))) return null;
+  const frames = Math.max(2, 2 * Math.round((tr.frames || TRANSITION_FRAMES) / 2));
+  return { style: tr.style || 'blur', frames };
+}
+
+/** The transition under way at time t: {prev, next, style, p} with p from 0 to 1 across its frames, or null. */
+export function transitionAt(project, t) {
+  const items = videoTrack(project)?.items || [];
+  const fps = project.fps || 30;
+  for (let k = 1; k < items.length; k++) {
+    const tr = transitionInto(project, k);
+    if (!tr) continue;
+    const half = tr.frames / 2 / fps;
+    const cut = items[k].start;
+    if (t < cut - half - EPS || t >= cut + half - EPS) continue;
+    return { prev: items[k - 1], next: items[k], style: tr.style, p: clamp((t - (cut - half)) / (2 * half), 0, 1) };
+  }
+  return null;
+}
+
 // ---- projects made before reactions and arrows existed ----
 
 /** Add the tracks a project needs, in timeline order. Safe to call on every load. */
@@ -423,7 +459,7 @@ export function defaultBox(layout, mw, mh, corner, project) {
   const R = project?.ranking;
   if (R && (R.style || L.rank_style) === 'list') {
     const rl = { y0: 790, gap: 140, size: 66, y_last_max: 1480, ...(L.rank_list || {}) };
-    const n = Math.max(0, ...rankEntries(project).map((e) => e.n)); // rows, including a number never reached
+    const n = rankRows(project).length; // rows, including a number never reached
     const step = n > 1 ? Math.min(rl.gap, (rl.y_last_max - rl.y0) / (n - 1)) : rl.gap;
     const bands = { top: [top, rl.y0 - rl.size * 0.65 - m], bottom: [rl.y0 + Math.max(0, n - 1) * step + rl.size * 0.65 + m, bottom] };
     const want = c.startsWith('top') ? 'top' : 'bottom';
@@ -538,22 +574,62 @@ export function setArrowKey(it, t, pos, fps = 30) {
 // A ranking reel numbers its entries from the clip order, so the numbers stay right after trims, reorders and
 // deletes. project.ranking = {title, style: "big" | "list", count: "down" | "up"}. An entry starts at a clip item
 // (not one marked `entry: false`) and lasts until the next one; holds and reactions after a clip belong to it.
+// An optional ranking.numbers is the list's numbers top to bottom: the entries fill its rows from the bottom up, in
+// play order, and count and tease do nothing then.
+
+/** The usual list, top to bottom: 5 clips play 4, 6, 3, 2, 1; with 4 clips "1." stays empty. */
+export const LIST_NUMBERS = [1, 2, 3, 6, 4];
+
+/** The maximum length for a ranking, in seconds. */
+export const RANKING_MAX_S = 32;
+
+/** Oops Diary's maximum: its diary narration needs more room. */
+export const OOPS_RANKING_MAX_S = 35;
+
+/** The maximum length for this project's ranking: 35 s on Oops Diary, 32 s on Unreal Shorts TV. */
+export function rankingMaxSeconds(project) {
+  return project?.channel === 'oops' || project?.format === 'oops_ranking' ? OOPS_RANKING_MAX_S : RANKING_MAX_S;
+}
+
+/** The project's own list for `count` entries, made longer at the bottom (max + 1, max + 2...) when there are more
+ *  entries than numbers; null for a countdown or a count up. */
+function listNumbers(project, count) {
+  const own = project.ranking?.numbers;
+  if (!Array.isArray(own) || !own.length) return null;
+  const ns = own.slice();
+  while (ns.length < count) ns.push(Math.max(...ns) + 1);
+  return ns;
+}
 
 export function rankEntries(project) {
   const items = videoTrack(project)?.items || [];
   const starts = items.filter((it) => it.type === 'clip' && it.entry !== false);
   const total = totalDuration(project);
+  const ns = listNumbers(project, starts.length);
   const down = (project.ranking?.count || 'down') === 'down';
   // counting down there is one number more than there are clips and the last one is never reached (5, 4, 3, 2 for
-  // 4 clips): viewers wait for number 1 (owner, 29 Nov 2026). tease: false turns it off.
+  // 4 clips): viewers wait for number 1. tease: false turns it off.
   const top = starts.length + (down && project.ranking?.tease !== false ? 1 : 0);
-  return starts.map((it, i) => ({
-    id: it.id,
-    n: down ? top - i : i + 1,
-    start: it.start,
-    end: i + 1 < starts.length ? starts[i + 1].start : total,
-    label: it.rank_label || '',
-  }));
+  return starts.map((it, i) => {
+    const n = ns ? ns[ns.length - 1 - i] : down ? top - i : i + 1;
+    return {
+      id: it.id,
+      n,
+      // row 0 is the top row: a list of numbers fills from the bottom row up; a countdown has a row per number from 1
+      row: ns ? ns.length - 1 - i : n - 1,
+      start: it.start,
+      end: i + 1 < starts.length ? starts[i + 1].start : total,
+      label: it.rank_label || '',
+    };
+  });
+}
+
+/** The list's rows, top to bottom: {n, row, entry}. entry is null for a number no clip reaches: it stays empty. */
+export function rankRows(project) {
+  const entries = rankEntries(project);
+  // a countdown or a count up: a row per number from 1, also the one never reached
+  const ns = listNumbers(project, entries.length) || Array.from({ length: Math.max(0, ...entries.map((e) => e.n)) }, (_, i) => i + 1);
+  return ns.map((n, row) => ({ n, row, entry: entries.find((e) => e.row === row) || null }));
 }
 
 /** The entry showing at time t, or null. */

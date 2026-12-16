@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
-import { probe } from '../lib/ff.js';
+import { probe, startError } from '../lib/ff.js';
 import { ocrImages } from './ocr.js';
 
 // A higher version has every clip in the library checked again in the background (his own answers are kept).
@@ -137,7 +137,7 @@ export function kindOfText(g) {
   if (!g.stable) return null; // words that move with the picture: something in the scene, not a mark
   // An app name counts in a short text only (a caption that mentions YouTube is still a caption). A one-word name
   // counts with a dot or an underscore inside it, or as a run of letters ending in a number at the edge of the
-  // frame, as most user names look (Aurashorts67). Other letters and digits, like a camera label (CAM01), a number
+  // frame, as most user names look (clipsdaily67). Other letters and digits, like a camera label (CAM01), a number
   // plate or a shop sign (Pizza4U), and "LATER..." are only a maybe.
   const b = g.places[0].box;
   const atEdge = Math.min(b[0], b[1], 1 - b[0] - b[2], 1 - b[1] - b[3]) <= 0.15;
@@ -413,7 +413,7 @@ export function judgeMarks(groups, still, { times = [], ignore = [], ignoreText 
   return { status, items, captions };
 }
 
-/** One line for people: "@el_hovakimyan (bottom right)" or "a small logo (top left)". */
+/** One line for people: "@someone (bottom right)" or "a small logo (top left)". */
 export function describeMarks(items = []) {
   return items
     .filter((i) => i.kind !== 'caption')
@@ -430,7 +430,7 @@ function spawnBuffer(cmd, args) {
     let err = '';
     child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => (err = (err + d.toString()).slice(-4000)));
-    child.on('error', reject);
+    child.on('error', (err) => reject(startError(cmd, err)));
     child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg failed: ${err.split('\n').slice(-4).join(' ')}`))));
   });
 }

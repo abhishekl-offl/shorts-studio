@@ -1,8 +1,8 @@
 // The right-hand panel: settings for the selected item and, for sounds, the list of sounds to swap in.
 // With nothing selected it shows the whole sound library, to add a sound at the playhead.
-import { clipArea, dur, editVideo, end, findItem, fitMode, fitMusic, retimeCaption } from './model.js';
+import { LIST_NUMBERS, clipArea, dur, editVideo, end, findItem, fitMode, fitMusic, layoutFor, retimeCaption } from './model.js';
 import { TEXT_STYLES, assets } from './overlays.js';
-import { rankAlternatives, rankReactions } from './rank.js';
+import { rankReactionSwaps, rankSoundSwaps } from './rank.js';
 import { drawWave } from './timeline.js';
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -16,8 +16,14 @@ const h = (tag, attrs = {}, ...kids) => {
   return el;
 };
 const sec = (v) => `${v.toFixed(2)} s`;
-const TIER_TITLE = { next: 'Next best', fits: 'Also fits this moment', other: 'Other sounds', untagged: 'Not tagged by you yet' };
-const RX_TIER_TITLE = { next: 'Next best', fits: 'Also fits this moment', other: 'Other reactions' };
+const TIER_TITLE = { next: 'Next best', fits: 'Closest matches', other: 'Other sounds', untagged: 'Not tagged by you yet' };
+const RX_TIER_TITLE = { next: 'Next best', fits: 'Closest matches', other: 'Other reactions' };
+// "Matches: Crash · also Impact" on a row that matches by its tags (rank.js rankSwaps), so the order explains itself
+const matchNote = (hits, tags) => {
+  if (!hits?.length) return '';
+  const rest = (tags || []).filter((t) => !hits.includes(t));
+  return `Matches: ${hits.join(', ')}${rest.length ? ` · also ${rest.join(', ')}` : ''}`;
+};
 const SOUND_BADGE = { sound: 'Sound', quiet: 'Quiet sound', mute: 'No sound' };
 const fileUrl = (src) => `/file?p=${encodeURIComponent(src)}`;
 
@@ -228,8 +234,9 @@ export class Inspector {
     if (!R)
       return [
         h('h3', { style: 'margin-top:16px' }, 'Ranking'),
-        h('p', { class: 'muted small' }, 'Number the clips (#5 down to #1, from the clip order) and show a title.'),
-        h('button', { class: 'btn small primary', onclick: () => set('Ranking on', (p) => (p.ranking = { title: p.name || '', style: 'big', count: 'down' })) }, 'Make this a ranking'),
+        h('p', { class: 'muted small' }, 'Number the clips (the list 1, 2, 3, 6, 4, filled from the bottom in the clip order) and show a title.'),
+        // the format's look (a list in a ranking) and the usual list of numbers
+        h('button', { class: 'btn small primary', onclick: () => set('Ranking on', (p) => (p.ranking = { title: p.name || '', style: layoutFor(assets.layout, p).rank_style || 'big', count: 'down', numbers: [...LIST_NUMBERS] })) }, 'Make this a ranking'),
       ];
     const title = h('textarea', { class: 'input', rows: 2, 'data-role': 'text' });
     title.value = R.title || '';
@@ -246,10 +253,29 @@ export class Inspector {
       this.app.commit('Ranking title', null, { keepPanel: true });
     });
     const opt = (key, value, label) => h('button', { class: `btn small${(R[key] || (key === 'style' ? 'big' : 'down')) === value ? ' on' : ''}`, onclick: () => set('Ranking style', (p) => (p.ranking[key] = value)) }, label);
+    // the list 1, 2, 3, 6, 4 or a countdown; counting up or down only matters without the list
+    const list = R.numbers?.length > 0;
+    const numbers = (label, on, fn) => h('button', { class: `btn small${on ? ' on' : ''}`, onclick: () => set('Ranking numbers', fn) }, label);
     return [
       h('h3', { style: 'margin-top:16px' }, 'Ranking'),
       h('label', { class: 'field' }, h('span', {}, 'Title at the top'), title),
-      h('div', { class: 'field' }, h('span', { class: 'small muted' }, 'Numbers'), h('div', { class: 'row wrap' }, opt('style', 'big', 'One big number'), opt('style', 'list', 'List that fills in'), opt('count', 'down', 'Count down'), opt('count', 'up', 'Count up'))),
+      h(
+        'div',
+        { class: 'field' },
+        h('span', { class: 'small muted' }, 'Numbers'),
+        h(
+          'div',
+          { class: 'row wrap' },
+          opt('style', 'big', 'One big number'),
+          opt('style', 'list', 'List that fills in'),
+          numbers('1 2 3 6 4', list, (p) => (p.ranking.numbers = [...LIST_NUMBERS])),
+          numbers('Count down', !list && (R.count || 'down') === 'down', (p) => {
+            delete p.ranking.numbers;
+            p.ranking.count = 'down';
+          }),
+          !list && opt('count', 'up', 'Count up'),
+        ),
+      ),
       h('p', { class: 'muted small' }, 'Each clip is one entry. Click a clip to give it a label for the list.'),
       h('button', { class: 'btn small danger', onclick: () => set('Ranking off', (p) => delete p.ranking) }, 'Not a ranking'),
     ];
@@ -430,10 +456,11 @@ export class Inspector {
   }
 
   alternatives(item, track) {
-    const kind = track.role === 'music' ? 'music' : 'sfx';
     const current = this.app.sound(item.sound);
+    // its own bucket: music swaps only with music, a sound effect only with sound effects
+    const kind = current?.kind || (track.role === 'music' ? 'music' : 'sfx');
     const slot = item.slot?.when?.length || item.slot?.alts?.length ? item.slot : { when: current?.when || [], alts: [] };
-    const ranked = rankAlternatives({ sounds: this.app.sounds, kind, slot, current: item.sound, learned: this.app.learned });
+    const ranked = rankSoundSwaps({ sounds: this.app.sounds, kind, slot, current: item.sound, learned: this.app.learned });
     const list = h('div', { class: 'snd-list' });
     const fill = () => {
       list.innerHTML = '';
@@ -448,7 +475,7 @@ export class Inspector {
         list.append(
           this.soundRow(s, {
             action: 'Use',
-            why: r.why,
+            why: r.why || matchNote(r.hits, s.when),
             onAction: () => this.app.replaceSound(item.id, r.file, { tier: r.tier, rank }),
             tryInContext: () => this.app.tryInContext(item.id, r.file),
           }),
@@ -527,9 +554,9 @@ export class Inspector {
     return !q || `${r.name} ${r.id} ${r.when.join(' ')} ${r.what}`.toLowerCase().includes(q);
   }
 
-  /** The ranked replacements for a placed reaction (the reaction library README's rule). */
+  /** The ranked replacements for a placed reaction (rank.js rankReactionSwaps). */
   reactionAlternatives(item) {
-    const ranked = rankReactions({ reactions: this.app.reactions, slot: item.slot || { when: [] }, current: item.reaction, place: item.place, learned: this.app.learned });
+    const ranked = rankReactionSwaps({ reactions: this.app.reactions, slot: item.slot || { when: [] }, current: item.reaction, place: item.place, learned: this.app.learned });
     const list = h('div', { class: 'snd-list' });
     const fill = () => {
       list.innerHTML = '';
@@ -541,10 +568,9 @@ export class Inspector {
           tier = x.tier;
           list.append(h('h3', {}, RX_TIER_TITLE[tier]));
         }
-        const shared = x.shared ? `${x.shared} tag${x.shared > 1 ? 's' : ''} in common` : '';
         list.append(
           this.reactionRow(r, {
-            why: x.why || [shared, r.when.join(', ')].filter(Boolean).join(': '),
+            why: x.why || matchNote(x.hits, r.when) || r.when.join(', '),
             buttons: [
               h('button', { class: 'btn small', title: 'See and hear it in the reel, in this place, then go back', onclick: () => this.app.tryReaction(item.id, r.id) }, 'Try'),
               h('button', { class: 'btn small primary', onclick: () => this.app.replaceReaction(item.id, r.id, { tier: x.tier, rank }) }, 'Use'),

@@ -1,6 +1,6 @@
-// Get a finished Short ready for Claude's retention review (research/shorts_layout_2026-11-28/retention_rubric.md):
-// frame sheets in the order the rubric asks for, and the measured facts, in projects/<id>/review/.
-// Claude then looks at the sheets, applies the rubric and writes review.json there; the editor shows it.
+// Get a finished Short ready for Claude's retention review (will people keep watching?): frame sheets of the first
+// two seconds, every half second, the key moments and the loop, and the measured facts, in projects/<id>/review/.
+// Claude then looks at the sheets and writes review.json there; the editor shows it (showReview in web/editor/main.js).
 //
 //   node tools/review_short.js <project id> [video.mp4]     (default: the project's newest export)
 import fs from 'node:fs';
@@ -50,6 +50,10 @@ async function sheet(name, times, height = 480) {
     if (fs.existsSync(f)) parts.push(f);
   }
   const out = path.join(outDir, `${name}.jpg`);
+  if (parts.length === 1) {
+    fs.renameSync(parts[0], out); // xstack needs at least two pictures
+    return out;
+  }
   const cols = Math.min(parts.length, 11);
   const rows = Math.ceil(parts.length / cols);
   const inputs = parts.flatMap((p) => ['-i', p]);
@@ -61,7 +65,7 @@ async function sheet(name, times, height = 480) {
   return out;
 }
 
-// the moments the rubric asks to look at
+// the moments to look at
 const first2 = Array.from({ length: 21 }, (_, i) => i * 0.1);
 const every = [];
 for (let t = 2; t < total; t += 0.5) every.push(Math.round(t * 100) / 100);
@@ -89,13 +93,13 @@ const sheets = {
   loop: await sheet('loop', loop, 480),
 };
 
-// measured facts (rubric section B)
+// measured facts
 const check = await checkVideo(file, { project, save: true });
 const text = project.tracks.filter((t) => t.type === 'text').flatMap((t) => t.items);
 const voice = captionWords(project).map((w) => w.w).join(' ');
 const rankItems = text.filter((x) => x.style === 'rank').map((x) => ({ text: x.text, start: x.start, end: end(x) }));
 const changes = events.map((e) => e.t).concat(videoTrack(project).items.map((x) => x.start));
-// what changes on screen, without sounds (the rubric counts visual events)
+// what changes on screen, without sounds (visual events are counted apart)
 const seen = events.filter((e) => !e.what.startsWith('sound ')).map((e) => e.t).concat(videoTrack(project).items.map((x) => x.start));
 const per10 = [];
 for (let s = 0; s < total; s += 10) per10.push({ from: s, to: Math.min(total, s + 10), events: changes.filter((t) => t >= s && t < s + 10).length, visual_events: seen.filter((t) => t >= s && t < s + 10).length });
@@ -130,4 +134,4 @@ writeJson(path.join(outDir, 'facts.json'), facts);
 console.log(`Review material for ${id} in ${path.relative(process.cwd(), outDir)}:`);
 for (const [k, v] of Object.entries(sheets)) if (v) console.log(`  ${k}: ${path.relative(process.cwd(), v)}`);
 console.log(`  facts.json (${check.hard_fails.length} must-fix, ${check.warnings.length} to look at)`);
-console.log('Now apply the rubric and write review.json in the same folder (shape: "Reviewer output" in the rubric).');
+console.log('Now look at the sheets and write review.json in the same folder (its fields: showReview in web/editor/main.js).');

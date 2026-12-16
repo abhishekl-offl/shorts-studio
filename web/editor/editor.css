@@ -1,9 +1,17 @@
 /* Editor layout: player and side panel on top, tool bar, timeline at the bottom. */
 body.editor-page { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-#projects { max-width: 720px; margin: 0 auto; padding: 28px 16px; display: flex; flex-direction: column; gap: 10px; width: 100%; }
+/* the project list scrolls as a normal page: wheel and keys work anywhere (the editor itself keeps the window fixed) */
+body.editor-page.listing { height: auto; overflow: visible; }
+#projects { max-width: 960px; margin: 0 auto; padding: 28px 16px; display: flex; flex-direction: column; gap: 10px; width: 100%; }
 #projects[hidden] { display: none; }
 #projects .proj { display: flex; flex-direction: column; gap: 4px; color: var(--text); }
 #projects .proj:hover { border-color: var(--accent); text-decoration: none; }
+#projects .proj .ptop { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#projects .proj .logo { flex: none; width: 22px; height: 22px; padding: 2px; border-radius: 50%; background: #fff; object-fit: contain; }
+#projects .proj .logo.unreal { background: #000; box-shadow: 0 0 0 1px #3a3a50; }
+#projects .proj .pclips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#projects .proj .pclips .pic { width: 72px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: #000; display: block; }
+#projects .proj .pclips .pic.none { background: repeating-linear-gradient(135deg, #14141d 0 6px, #1c1c28 6px 12px); }
 .ed { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ed[hidden] { display: none; }
 .ed-top { flex: 1; min-height: 0; display: flex; }

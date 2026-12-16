@@ -1,7 +1,7 @@
 // Take a picture of a Shorts Studio page in a hidden Chrome, to check or show the screen without anyone
 // having to open it. The server must be running.
 //
-//   node tools/shoot.js <path, e.g. /editor/?p=waterslides_demo> <out.png> [--size 1440x900] [--wait 4000]
+//   node tools/shoot.js <path, e.g. /editor/?p=my_reel> <out.png> [--size 1440x900] [--wait 4000]
 //                       [--eval "javascript to run in the page before the picture"] [--scale 1.5]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

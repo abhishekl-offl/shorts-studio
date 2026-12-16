@@ -98,9 +98,13 @@ class App {
     });
   }
 
+  /** The project list: each project with its channel's logo and a picture of every library clip it uses, in order. */
   async listProjects() {
-    const list = await api('GET', '/api/projects');
+    // the clip library is the other half of the app: without it the projects still list, without pictures
+    const [list, lib] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/clips').catch(() => ({ clips: [] }))]);
+    const byFile = new Map((lib.clips || []).map((c) => [c.file, c]));
     $('#editor').hidden = true;
+    document.body.classList.add('listing'); // the list scrolls as a page; the editor keeps the window fixed
     const box = $('#projects');
     box.hidden = false;
     box.innerHTML = '<h1>Projects</h1>' + (list.length ? '' : '<p class="muted">No projects yet. Give Claude the clips and it will build the first cut here.</p>');
@@ -108,9 +112,31 @@ class App {
       const a = document.createElement('a');
       a.className = 'card proj';
       a.href = `/editor/?p=${encodeURIComponent(p.id)}`;
-      a.innerHTML = `<b></b><span class="muted small"></span>`;
+      a.innerHTML = `<div class="ptop"><b></b></div><span class="muted small"></span><div class="pclips"></div>`;
+      if (p.mark) {
+        const logo = document.createElement('img');
+        logo.className = `logo ${p.channel || ''}`;
+        logo.src = p.mark;
+        logo.alt = '';
+        logo.title = p.channel_name || '';
+        a.querySelector('.ptop').prepend(logo);
+      }
       a.querySelector('b').textContent = p.name;
       a.querySelector('span').textContent = `${p.seconds.toFixed(1)} s · last changed ${new Date(p.updated).toLocaleString()}`;
+      const strip = a.querySelector('.pclips');
+      for (const file of p.clips || []) {
+        const c = byFile.get(file);
+        const pic = document.createElement(c?.thumb_url ? 'img' : 'span');
+        pic.className = c?.thumb_url ? 'pic' : 'pic none';
+        if (c?.thumb_url) {
+          pic.src = c.thumb_url;
+          pic.alt = '';
+          pic.loading = 'lazy';
+        }
+        pic.title = c ? c.id : `${file.split('/').pop()} is not in the clip library any more`;
+        strip.appendChild(pic);
+      }
+      if (!p.clips?.length) strip.innerHTML = '<span class="muted small">No clips from the clip library.</span>';
       box.appendChild(a);
     }
   }
@@ -554,7 +580,7 @@ class App {
     const sound = clip && hasAudio && (r.audio === 'keep' || (r.audio === 'either' && r.has_sound === 'sound'));
     // over the picture a see-through clip starts where something shows (some start empty)
     const lead = clip && place === 'over' && r.alpha ? r.lead || 0 : 0;
-    // full-screen cutaways in the hits we studied: 0.4 to 2.2 s, median 0.7 (pictures 0.4 to 0.8 s, clips 0.6 to 1.1 s)
+    // full-screen cutaways are short
     const length = dur ?? (clip ? Math.min((r.seconds || 2) - lead, place === 'after' ? 1.5 : 3.5) : place === 'after' ? 0.8 : 1.5);
     const it = {
       id: M.newId('r'),

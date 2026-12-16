@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from '../lib/config.js';
+import { startError } from '../lib/ff.js';
 
 export function cacheDir(name) {
   const dir = path.join(cfg.localDir, 'cache', name);
@@ -20,7 +21,7 @@ export async function peaks(file) {
     const child = spawn(cfg.ffmpeg, ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
-    child.on('error', reject);
+    child.on('error', (err) => reject(startError(cfg.ffmpeg, err)));
     child.on('close', () => resolve(Buffer.concat(chunks)));
   });
   const samples = new Int16Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.length / 2));

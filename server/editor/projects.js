@@ -15,16 +15,62 @@ export function projectDir(id) {
   return path.join(cfg.projectsDir, id);
 }
 
+/** The clip library files a project shows ('media/x.mp4'), in the order they first appear on the video track. */
+export function clipFiles(p) {
+  const tracks = [...(p.tracks || [])].sort((a, b) => (b.type === 'video') - (a.type === 'video'));
+  const files = [];
+  for (const t of tracks) {
+    for (const it of [...(t.items || [])].sort((a, b) => a.start - b.start)) {
+      // a cleaned copy (projects/<id>/media) names the library clip it was made from in clip_file
+      const rel = typeof it.src === 'string' && it.src.startsWith('clip:') ? it.src.slice(5) : typeof it.clip_file === 'string' ? it.clip_file : null;
+      if (rel && !files.includes(rel)) files.push(rel);
+    }
+  }
+  return files;
+}
+
+/**
+ * "Wildest pranks (Oops Diary)" and "Crocodile close calls, ranked" lose the channel and the closing ", ranked" (the
+ * logo says the channel). A "ranked" inside the name stays: "Dogs, ranked by chaos".
+ */
+export function shortName(name, channel) {
+  const names = [channel?.name, channel?.full_name].filter(Boolean).map((n) => n.toLowerCase());
+  const short = String(name)
+    .replace(/\s*\(([^)]*)\)/g, (all, inside) => (names.includes(inside.trim().toLowerCase()) ? '' : all))
+    .replace(/,?\s+ranked(?=\s*(\([^)]*\))?\s*$)/i, '')
+    .trim();
+  return short || String(name);
+}
+
 export function listProjects() {
   if (!fs.existsSync(cfg.projectsDir)) return [];
+  const channels = readJson(path.join(cfg.dataDir, 'channels.json'), {});
   return fs
     .readdirSync(cfg.projectsDir)
     .filter((id) => ID.test(id) && fs.existsSync(path.join(cfg.projectsDir, id, 'project.json')))
     .map((id) => {
       const file = path.join(cfg.projectsDir, id, 'project.json');
-      const p = readJson(file, {});
-      return { id, name: p.name || id, format: p.format || '', seconds: totalDuration(p), updated: fs.statSync(file).mtime.toISOString() };
+      let p;
+      try {
+        p = readJson(file, {});
+      } catch {
+        return null; // a project file being written by hand, or broken: left out, so the rest still list
+      }
+      const ch = channels[p.channel] || null;
+      return {
+        id,
+        name: p.name || id,
+        short: shortName(p.name || id, ch),
+        format: p.format || '',
+        channel: p.channel || null,
+        channel_name: ch?.full_name || ch?.name || null,
+        mark: ch?.mark || null,
+        clips: clipFiles(p),
+        seconds: totalDuration(p),
+        updated: fs.statSync(file).mtime.toISOString(),
+      };
     })
+    .filter(Boolean)
     .sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
@@ -105,8 +151,8 @@ export function freeProjectId(name) {
 }
 
 /**
- * Start a project with clips in order, each at full length. `clips` are clip library ids (ig_...) or media
- * references (yt:..., clip:...). Returns the project. Throws an HttpError the page can show.
+ * Start a project with clips in order, each at full length. `clips` are clip library ids or media
+ * references (clip:..., proj:...). Returns the project. Throws an HttpError the page can show.
  */
 /** True when the clip's watermark check found a mark or may have (and he did not answer no himself). */
 export const hasMark = (clip) => {
@@ -127,13 +173,14 @@ export async function createProject({ id, name, format = 'ranking', channel = 'u
   let start = 0;
   for (const [i, ref] of clips.entries()) {
     const clip = byId.get(ref);
+    if (!clip && !ref.includes(':')) throw new HttpError(404, `There is no clip called ${ref} in the clip library. A new file takes a few seconds to appear.`);
     const src = clip ? `clip:${clip.file}` : ref;
     const file = resolveSrc(src);
     if (!fs.existsSync(file)) throw new HttpError(404, `${ref} is not in the clip library.`);
     const info = await probe(file);
     if (!info.hasVideo) throw new HttpError(400, `${ref} has no picture.`);
-    // its category and account, or the name of its file when it has neither (a clip dropped into the folder)
-    const what = clip && ([catName.get(clip.category), clip.source?.username && `@${clip.source.username}`].filter(Boolean).join(' ') || path.basename(clip.file).replace(/\.[^.]+$/, ''));
+    // its category, or the name of its file when it has none yet
+    const what = clip && (catName.get(clip.category) || path.basename(clip.file).replace(/\.[^.]+$/, ''));
     video.push({
       id: `v${i + 1}`,
       type: 'clip',

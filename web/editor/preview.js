@@ -1,7 +1,7 @@
 // The player: shows the project at any time and plays it with every sound, without rendering anything.
 // Picture: real <video> elements, framed with CSS. Sound: the Web Audio clock is the master, every audio
 // item is scheduled on it, and the videos follow it.
-import { EPS, bandColor, clipArea, dbToGain, defaultBox, dur, end, fitMode, overlayTrack, reactionAudio, reactionMediaTime, totalDuration, videoItemAt, videoTrack, viewRect } from './model.js';
+import { EPS, bandColor, clipArea, dbToGain, defaultBox, dur, end, fitMode, overlayTrack, reactionAudio, reactionMediaTime, totalDuration, transitionAt, videoItemAt, videoTrack, viewRect } from './model.js';
 import { assets, cardColor, drawOverlays } from './overlays.js';
 
 export const fileUrl = (src) => `/file?p=${encodeURIComponent(src)}`;
@@ -330,6 +330,12 @@ export class Preview {
     const active = videoItemAt(project, this.t);
     const activeV = active?.src ? this.videoFor(active) : null;
     const idx = items.indexOf(active);
+    // the whoosh across a cut (model.js transitionAt): for a few frames both pictures show, blurred, the next
+    // fading in over the one before, as ffmpeg's hblur does in the export
+    const tr = transitionAt(project, this.t);
+    const other = tr ? (tr.next === active ? tr.prev : tr.next) : null;
+    const otherV = other?.src && srcInfo[other.src]?.width ? this.videoFor(other) : null;
+    const prog = tr ? (tr.p <= 0.5 ? tr.p * 2 : (1 - tr.p) * 2) : 0;
 
     // get the next shots ready on their own elements
     for (let j = idx + 1; j <= idx + 2 && j < items.length; j++) {
@@ -343,11 +349,13 @@ export class Preview {
     }
 
     for (const v of this.videos.values()) {
-      const on = v === activeV;
+      const on = v === activeV || v === otherV;
       v.el.style.visibility = on ? 'visible' : 'hidden';
       if (!on) {
         v.gain.gain.value = 0;
         if (!v.el.paused && this.playing) v.el.pause();
+        v.el.style.opacity = '';
+        v.el.style.zIndex = '';
       }
     }
     // a text screen's colour fills the clip area under the reactions and words (the export does the same)
@@ -376,23 +384,48 @@ export class Preview {
 
     const info = srcInfo[active.src];
     if (info?.width) {
-      el.style.width = `${info.width}px`;
-      el.style.height = `${info.height}px`;
-      if (fitMode(active, info, area) === 'contain' && !active.view) {
-        // the whole picture, centred in the area, over a blurred copy of itself (the export does the same)
-        const s = Math.min(area.w / info.width, area.h / info.height);
-        el.style.transform = `translate(${(area.w - info.width * s) / 2}px, ${(area.h - info.height * s) / 2}px) scale(${s})`;
-        el.style.filter = active.blur ? `blur(${(active.blur / s).toFixed(2)}px)` : ''; // a blurred intro (frame pixels)
-        this.syncBackdrop(active, el, info, area);
-      } else {
-        const u = Math.min(1, Math.max(0, (this.t - active.start) / Math.max(EPS, dur(active))));
-        const r = viewRect(active, info.width, info.height, u, area.w, area.h);
-        const s = area.w / r[2];
-        el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
-        el.style.filter = active.blur ? `blur(${(active.blur / s).toFixed(2)}px)` : ''; // a blurred intro (frame pixels)
-        this.syncBackdrop(null);
-      }
+      const s = this.place(active, el, info, area, this.t);
+      el.style.filter = this.filterFor(active, s, prog);
+      el.style.opacity = tr && active === tr.next ? String(tr.p) : '';
+      el.style.zIndex = tr && active === tr.next ? '2' : '';
+      if (fitMode(active, info, area) === 'contain' && !active.view) this.syncBackdrop(active, el, info, area);
+      else this.syncBackdrop(null);
     }
+    if (otherV) {
+      // the other picture of the whoosh, held on its frame at the cut
+      const o = otherV.el;
+      const pos = other.type === 'clip' ? (other === tr.prev ? other.out : other.in) : other.at;
+      if (!o.paused) o.pause();
+      if (Math.abs(o.currentTime - pos) > 0.05 && !o.seeking) o.currentTime = pos;
+      otherV.gain.gain.value = 0;
+      const s = this.place(other, o, srcInfo[other.src], area, other === tr.prev ? end(other) : other.start);
+      o.style.filter = this.filterFor(other, s, prog);
+      o.style.opacity = other === tr.next ? String(tr.p) : '';
+      o.style.zIndex = other === tr.next ? '2' : '';
+    }
+  }
+
+  /** Frame a picture element for an item at time t, as the export does; returns its scale (element to frame pixels). */
+  place(it, el, info, area, t) {
+    el.style.width = `${info.width}px`;
+    el.style.height = `${info.height}px`;
+    if (fitMode(it, info, area) === 'contain' && !it.view) {
+      // the whole picture, centred in the area, over a blurred copy of itself (the export does the same)
+      const s = Math.min(area.w / info.width, area.h / info.height);
+      el.style.transform = `translate(${(area.w - info.width * s) / 2}px, ${(area.h - info.height * s) / 2}px) scale(${s})`;
+      return s;
+    }
+    const u = Math.min(1, Math.max(0, (t - it.start) / Math.max(EPS, dur(it))));
+    const r = viewRect(it, info.width, info.height, u, area.w, area.h);
+    const s = area.w / r[2];
+    el.style.transform = `translate(${-r[0] * s}px, ${-r[1] * s}px) scale(${s})`;
+    return s;
+  }
+
+  /** A picture's CSS filter, in frame pixels: a blurred intro (its own `blur`) and the whoosh's blur (`prog` 0 to 1). */
+  filterFor(it, s, prog) {
+    const px = (it.blur || 0) + 90 * prog;
+    return px > 0 ? `blur(${(px / s).toFixed(2)}px)` : '';
   }
 
   /** A blurred copy behind a picture shown whole, so the area has no black bars. */

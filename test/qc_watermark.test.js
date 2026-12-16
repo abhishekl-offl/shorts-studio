@@ -9,14 +9,14 @@ const frames = (n, fn) => Array.from({ length: n }, (_, i) => ({ text: fn(i) }))
 test('words are tidied and small reading slips still match', () => {
   assert.equal(normText('  @Fail.Daily_TV!! '), '@fail.daily_tv');
   assert.equal(normText('"TikTok"'), 'tiktok');
-  assert.ok(sameText('@el_hovakimyan', '@el_hovakimyam'));
+  assert.ok(sameText('@el_montanan', '@el_montanam'));
   assert.ok(!sameText('cat', 'cut'));
   assert.ok(!sameText('@someone', '@another'));
 });
 
 test('handles and handle-like names', () => {
   assert.ok(handleLike('@john'));
-  assert.ok(handleLike('El_hovakimyan'));
+  assert.ok(handleLike('El_montanan'));
   assert.ok(handleLike('fail.daily'));
   assert.ok(!handleLike('Hello'));
   assert.ok(!handleLike('12:30'));
@@ -57,12 +57,12 @@ test('words seen in only a few frames, words that move with the picture, and big
 
 test('unclear small words count only near the edge and for most of the video', () => {
   const N = 16;
-  const edge = groupTexts(frames(N, () => [word('minutebuzz', [0.02, 0.9, 0.15, 0.02])]));
+  const edge = groupTexts(frames(N, () => [word('clipmonger', [0.02, 0.9, 0.15, 0.02])]));
   assert.equal(kindOfText(edge[0]), 'maybe');
   assert.equal(judgeMarks(edge, null).status, 'unsure');
-  const middle = groupTexts(frames(N, () => [word('Neemsi', [0.45, 0.45, 0.08, 0.02])]));
+  const middle = groupTexts(frames(N, () => [word('Marlek', [0.45, 0.45, 0.08, 0.02])]));
   assert.equal(judgeMarks(middle, null).status, 'none'); // text on an apron in the middle of the picture
-  const short = groupTexts(frames(N, (i) => (i < 8 ? [word('minutebuzz', [0.02, 0.9, 0.15, 0.02])] : [])));
+  const short = groupTexts(frames(N, (i) => (i < 8 ? [word('clipmonger', [0.02, 0.9, 0.15, 0.02])] : [])));
   assert.equal(judgeMarks(short, null).status, 'none'); // only half the video
 });
 

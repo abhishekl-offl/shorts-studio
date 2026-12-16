@@ -3,8 +3,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { cfg } from './config.js';
 
-// A command with a time limit runs as its own process group. yt-dlp_macos is a launcher: the work is done by a
-// second process it starts (and that one may start ffmpeg), so stopping the launcher alone stops nothing.
+// A command with a time limit runs as its own process group: some commands start a second process that does the
+// work (swiftc, or tools/track.py starting ffmpeg), so stopping only the first one would leave that one running.
 const timedGroups = new Set();
 function stopGroup(pid) {
   try {
@@ -20,6 +20,13 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     timedGroups.forEach(stopGroup);
     process.kill(process.pid, sig); // then stop as usual
   });
+}
+
+/** The error to show when a command did not start: plain words when ffmpeg or ffprobe is not there. */
+export function startError(cmd, err) {
+  if (err.code !== 'ENOENT' || (cmd !== cfg.ffmpeg && cmd !== cfg.ffprobe)) return err;
+  const name = cmd === cfg.ffmpeg ? 'ffmpeg' : 'ffprobe';
+  return Object.assign(new Error(`${name} was not found. Install ffmpeg (for example: brew install ffmpeg) or set the full path of "${name}" in config.json.`), { code: err.code, toolMissing: true });
 }
 
 /** Run a command to completion. Resolves {code, stdout, stderr}; rejects only if it cannot start. */
@@ -38,7 +45,7 @@ export function run(cmd, args, { input, onStderr, timeoutMs } = {}) {
       err.push(d);
       if (onStderr) onStderr(d.toString());
     });
-    child.on('error', reject);
+    child.on('error', (err) => reject(startError(cmd, err)));
     child.on('close', (code) => {
       clearTimeout(timer);
       timedGroups.delete(child.pid);
