@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Double-click to start Shorts Studio. It runs quietly in the background (no window to keep open) and opens in
-# Chrome. Open http://127.0.0.1:4777/ in any Chrome window after that. "Stop Shorts Studio.command" stops it.
+# Chrome, at http://127.0.0.1:4777/ or the port set in config.json. "Stop Shorts Studio.command" stops it.
 cd "$(dirname "$0")"
 if ! command -v node >/dev/null 2>&1; then
   export NVM_DIR="$HOME/.nvm"
@@ -11,7 +11,8 @@ if ! command -v node >/dev/null 2>&1; then
   read -r "?Press Return to close."
   exit 1
 fi
-URL="http://127.0.0.1:4777/"
+port=$(node -e 'import("./server/lib/config.js").then((m) => console.log(m.cfg.port))')
+URL="http://127.0.0.1:${port:-4777}/"
 # a tab in the Chrome you already use (falls back to the default browser if Chrome is not installed)
 show() { open -a "Google Chrome" "$URL" 2>/dev/null || open "$URL"; }
 [[ "$1" == "quiet" ]] && show() { :; } # started again after an update: no new tab

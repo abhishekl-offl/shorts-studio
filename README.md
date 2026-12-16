@@ -32,7 +32,7 @@ node server/index.js
 
 Then open http://127.0.0.1:4777/. `npm start` does the same. You can also double-click `Start Shorts Studio.command`, which runs the server in the background, and `Stop Shorts Studio.command`, which stops it.
 
-A fresh copy needs no settings. To change the port, set `PORT`, and give `cli.js` and the tools the same `PORT`, because they talk to the server. Setting `"port"` in `config.json` covers both. The two double-click files always use port 4777. To change a tool path or a library folder, add a `config.json` next to `package.json` (git ignores it). The keys are listed in `server/lib/config.js`:
+A fresh copy needs no settings. To change the port, set `PORT`, and give `cli.js` and the tools the same `PORT`, because they talk to the server. Setting `"port"` in `config.json` covers both, and the double-click file too. To change a tool path or a library folder, add a `config.json` next to `package.json` (git ignores it). The keys are listed in `server/lib/config.js`:
 
 ```json
 { "ffmpeg": "/opt/ffmpeg/bin/ffmpeg", "ffprobe": "/opt/ffmpeg/bin/ffprobe" }
